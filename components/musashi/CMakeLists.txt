@@ -12,6 +12,6 @@ idf_component_register(
     INCLUDE_DIRS "."
     PRIV_INCLUDE_DIRS "../gwenesis/src/savestate")
 
-target_compile_options(${COMPONENT_LIB} PRIVATE -O2)
+target_compile_options(${COMPONENT_LIB} PRIVATE -O3)
 # Upstream Musashi leaves a few variables unused when the 010+/FPU options are compiled out
 set_source_files_properties(m68kcpu.c m68kops.c PROPERTIES COMPILE_OPTIONS "-Wno-unused-variable;-Wno-unused-function")
