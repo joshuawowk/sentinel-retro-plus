@@ -76,6 +76,7 @@ bool play_run(const plus_core_t *core, const char *path)
     ESP_LOGI(TAG, "playing %s", path);
 
     input_game_begin();
+    input_set_buttons(core->buttons);
     int lw = 0, lh = 0;
     layout(core->frame(), &lw, &lh);
     const float frame_us = 1e6f / core->fps();

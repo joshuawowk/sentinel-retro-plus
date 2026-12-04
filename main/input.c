@@ -6,9 +6,10 @@
  *
  * Keyboard in menus: arrows move, Enter opens, Esc goes back (the keyboard's HID mode, one key at a
  * time). In games the keyboard is in raw mode, so keys held together all count: arrows are the
- * d-pad, X or K is A, Z or J is B, Enter is Start, Space is Select, Esc opens the menu.
- * Touch in games: a d-pad on the left, A and B on the right, Start and Select below them, Menu at
- * the top left; several fingers at once.
+ * d-pad, X or K is A, Z or J is B, C or L is C (Genesis), Enter is Start, Space is Select, Esc
+ * opens the menu.
+ * Touch in games: a d-pad on the left, A and B (and C for the Genesis) on the right, Start and
+ * Select below them, Menu at the top left; several fingers at once.
  */
 #include <math.h>
 #include <stdio.h>
@@ -37,6 +38,8 @@
 #define K_Z     0x1D
 #define K_J     0x0D
 #define K_K     0x0E
+#define K_C     0x06
+#define K_L     0x0F
 
 static QueueHandle_t s_navq;
 static bool s_held[5][14];
@@ -52,7 +55,7 @@ typedef struct {
     int x, y, r;            /* circles (r > 0) */
 } circle_t;
 static struct {
-    circle_t dpad, a, b;
+    circle_t dpad, a, b, c;     /* c.r == 0 when the core has two buttons */
     int start[4], select[4], menu[4];
     bool valid;
 } s_ctl;
@@ -212,6 +215,7 @@ static uint32_t pad_of_usage(uint8_t u)
     case K_RIGHT: return PAD_RIGHT;
     case K_X: case K_K: return PAD_A;
     case K_Z: case K_J: return PAD_B;
+    case K_C: case K_L: return PAD_C;
     case K_ENTER: return PAD_START;
     case K_SPACE: return PAD_SELECT;
     default: return 0;
@@ -286,10 +290,12 @@ uint32_t input_game_poll(bool *menu)
                 menu_now = true;
             } else if (in_circle(&s_ctl.dpad, x, y, 1.5f)) {
                 touch |= dpad_bits(x, y);
-            } else if (in_circle(&s_ctl.a, x, y, 1.35f)) {
+            } else if (in_circle(&s_ctl.a, x, y, s_ctl.c.r ? 1.15f : 1.35f)) {
                 touch |= PAD_A;
-            } else if (in_circle(&s_ctl.b, x, y, 1.35f)) {
+            } else if (in_circle(&s_ctl.b, x, y, s_ctl.c.r ? 1.15f : 1.35f)) {
                 touch |= PAD_B;
+            } else if (in_circle(&s_ctl.c, x, y, 1.15f)) {
+                touch |= PAD_C;
             } else if (in_rect(s_ctl.start, x, y)) {
                 touch |= PAD_START;
             } else if (in_rect(s_ctl.select, x, y)) {
@@ -323,10 +329,14 @@ void input_describe(char *buf, size_t len)
         snprintf(buf, len, "touch=none");
         return;
     }
-    snprintf(buf, len, "dpad=%d,%d,%d a=%d,%d b=%d,%d start=%d,%d select=%d,%d menu=%d,%d", s_ctl.dpad.x, s_ctl.dpad.y,
-             s_ctl.dpad.r, s_ctl.a.x, s_ctl.a.y, s_ctl.b.x, s_ctl.b.y, s_ctl.start[0] + s_ctl.start[2] / 2,
-             s_ctl.start[1] + s_ctl.start[3] / 2, s_ctl.select[0] + s_ctl.select[2] / 2,
-             s_ctl.select[1] + s_ctl.select[3] / 2, s_ctl.menu[0] + s_ctl.menu[2] / 2, s_ctl.menu[1] + s_ctl.menu[3] / 2);
+    int n = snprintf(buf, len, "dpad=%d,%d,%d a=%d,%d b=%d,%d start=%d,%d select=%d,%d menu=%d,%d", s_ctl.dpad.x,
+                     s_ctl.dpad.y, s_ctl.dpad.r, s_ctl.a.x, s_ctl.a.y, s_ctl.b.x, s_ctl.b.y,
+                     s_ctl.start[0] + s_ctl.start[2] / 2, s_ctl.start[1] + s_ctl.start[3] / 2,
+                     s_ctl.select[0] + s_ctl.select[2] / 2, s_ctl.select[1] + s_ctl.select[3] / 2,
+                     s_ctl.menu[0] + s_ctl.menu[2] / 2, s_ctl.menu[1] + s_ctl.menu[3] / 2);
+    if (s_ctl.c.r > 0 && n > 0 && (size_t)n < len) {
+        snprintf(buf + n, len - (size_t)n, " c=%d,%d", s_ctl.c.x, s_ctl.c.y);
+    }
 }
 
 static void ring(const canvas_t *c, const circle_t *ci, uint16_t color)
@@ -351,6 +361,13 @@ static void button_rect(const canvas_t *c, const int r[4], const char *label)
     draw_text_centered(c, r[0] + r[2] / 2, r[1] + (r[3] - 16) / 2, 2, C_GREY, label);
 }
 
+static int s_buttons = 2;
+
+void input_set_buttons(int buttons)
+{
+    s_buttons = buttons >= 3 ? 3 : 2;
+}
+
 void input_draw_controls(uint16_t *px, const int pic[4])
 {
     canvas_t c = {.px = px, .w = VIDEO_W, .h = VIDEO_H};
@@ -369,8 +386,19 @@ void input_draw_controls(uint16_t *px, const int pic[4])
     if (br > 58) {
         br = 58;
     }
-    s_ctl.a = (circle_t){.x = rx + rw * 70 / 100, .y = VIDEO_H * 52 / 100, .r = br};
-    s_ctl.b = (circle_t){.x = rx + rw * 32 / 100, .y = VIDEO_H * 66 / 100, .r = br};
+    if (s_buttons >= 3) {
+        /* Genesis: B, A, C left to right and rising, as the pad's A, B, C */
+        int sr = rw * 3 / 20;
+        if (sr > 48) {
+            sr = 48;
+        }
+        s_ctl.b = (circle_t){.x = rx + rw * 20 / 100, .y = VIDEO_H * 64 / 100, .r = sr};
+        s_ctl.a = (circle_t){.x = rx + rw * 50 / 100, .y = VIDEO_H * 56 / 100, .r = sr};
+        s_ctl.c = (circle_t){.x = rx + rw * 80 / 100, .y = VIDEO_H * 48 / 100, .r = sr};
+    } else {
+        s_ctl.a = (circle_t){.x = rx + rw * 70 / 100, .y = VIDEO_H * 52 / 100, .r = br};
+        s_ctl.b = (circle_t){.x = rx + rw * 32 / 100, .y = VIDEO_H * 66 / 100, .r = br};
+    }
     int bw = rw - 40 < 150 ? rw - 40 : 150;
     int start[4] = {rx + (rw - bw) / 2, VIDEO_H - 84, bw, 56};
     int lbw = lw - 40 < 150 ? lw - 40 : 150;
@@ -387,10 +415,16 @@ void input_draw_controls(uint16_t *px, const int pic[4])
     draw_text_centered(&c, s_ctl.dpad.x, s_ctl.dpad.y + d - 8, 2, C_GREY, "v");
     draw_text_centered(&c, s_ctl.dpad.x - d, s_ctl.dpad.y - 8, 2, C_GREY, "<");
     draw_text_centered(&c, s_ctl.dpad.x + d, s_ctl.dpad.y - 8, 2, C_GREY, ">");
+    /* With three buttons the labels are the Genesis pad's: A, B, C from the left */
+    bool three = s_ctl.c.r > 0;
     ring(&c, &s_ctl.a, C_DIM);
-    draw_text_centered(&c, s_ctl.a.x, s_ctl.a.y - 12, 3, C_GREY, "A");
+    draw_text_centered(&c, s_ctl.a.x, s_ctl.a.y - 12, 3, C_GREY, three ? "B" : "A");
     ring(&c, &s_ctl.b, C_DIM);
-    draw_text_centered(&c, s_ctl.b.x, s_ctl.b.y - 12, 3, C_GREY, "B");
+    draw_text_centered(&c, s_ctl.b.x, s_ctl.b.y - 12, 3, C_GREY, three ? "A" : "B");
+    if (three) {
+        ring(&c, &s_ctl.c, C_DIM);
+        draw_text_centered(&c, s_ctl.c.x, s_ctl.c.y - 12, 3, C_GREY, "C");
+    }
     button_rect(&c, s_ctl.start, "START");
     button_rect(&c, s_ctl.select, "SELECT");
     button_rect(&c, s_ctl.menu, "MENU");

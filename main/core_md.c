@@ -1,0 +1,454 @@
+/*
+ * Retro Plus: Genesis core, on gwenesis (bzhxx, GPL-3.0-or-later) with the CPUs and sound chips
+ * replaced (see components/gwenesis/PROVENANCE.md).
+ *
+ * Copyright (C) 2026 Joshua Wowk
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * gwenesis runs a frame line by line: the 68000 and the Z80 each run to the end of the line, the
+ * VDP draws it as 8-bit color indexes, and the two sound chips catch up whenever a CPU writes
+ * to them. The YM2612 and the PSG make 53.2 kHz mono samples; this file mixes them and turns
+ * them into 32 kHz stereo for the player. frame() turns the indexes into RGB565 through the
+ * VDP's palette.
+ *
+ * Save RAM: the cartridge header says where it is ("RA" at $1B0); a game without one gets 64 KB
+ * at $200000 if its ROM is 2 MB or less, as on most emulators. The save file is written only
+ * once the game has written to it.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+/* gwenesis first: its headers have names the player's headers would otherwise shadow */
+#include "gwenesis.h"
+
+#include "plus_core.h"
+#include "plus_util.h"
+
+#define IDX_W 320
+#define IDX_H 240
+#define IDX_PAD 64                      /* the VDP clears 32 bytes before a line in 256-pixel mode */
+#define ROM_SPACE 0x800000              /* the 68000 reads cartridge space up to $7FFFFF unchecked */
+#define ROM_MAX (4 * 1024 * 1024)
+#define SRAM_SIZE 0x10000
+#define IN_RATE_NTSC 53214              /* 53693175 Hz / 1009 */
+#define IN_RATE_PAL 52729               /* 53203424 Hz / 1009 */
+#define OUT_MAX (PLUS_SAMPLE_RATE / 49 + 4)
+
+/* What gwenesis expects from the program around it */
+int system_clock;
+int scan_line;
+#define YM_BUFFER_LEN 1100              /* samples a frame: 888 NTSC, 1061 PAL (313 lines) */
+int16_t gwenesis_ym2612_buffer[YM_BUFFER_LEN];
+int ym2612_index;
+int ym2612_clock;
+extern unsigned char *VRAM;
+extern unsigned char gwenesis_vdp_regs[];
+extern unsigned short gwenesis_vdp_status;
+extern unsigned short CRAM565[];
+extern int screen_width, screen_height;
+extern int hint_pending;
+extern unsigned char *ROM_DATA;
+
+void gwenesis_io_get_buttons(void)
+{
+    /* the buttons are set once a frame, in md_run_frame() */
+}
+
+/* No save states in Retro Plus: gwenesis's save-state calls get these empty answers. */
+SaveState *saveGwenesisStateOpenForRead(const char *fileName) { (void)fileName; return NULL; }
+SaveState *saveGwenesisStateOpenForWrite(const char *fileName) { (void)fileName; return NULL; }
+int saveGwenesisStateGet(SaveState *state, const char *tagName) { (void)state; (void)tagName; return 0; }
+void saveGwenesisStateSet(SaveState *state, const char *tagName, int value) { (void)state; (void)tagName; (void)value; }
+void saveGwenesisStateGetBuffer(SaveState *state, const char *tagName, void *buffer, int length)
+{
+    (void)state; (void)tagName; (void)buffer; (void)length;
+}
+void saveGwenesisStateSetBuffer(SaveState *state, const char *tagName, void *buffer, int length)
+{
+    (void)state; (void)tagName; (void)buffer; (void)length;
+}
+
+static bool s_open;
+static uint8_t *s_rom;
+static size_t s_rom_size;
+static uint8_t *s_idx_mem;              /* the VDP's 8-bit picture, IDX_PAD bytes in */
+static uint8_t *s_idx;
+static uint16_t *s_rgb;
+static bool s_drawn;
+static plus_frame_t s_frame;
+static int16_t *s_snd;                  /* stereo, interleaved */
+static int s_snd_frames;
+static uint32_t s_phase;                /* resampler position in the frame's input, 16.16 */
+static int s_prev;                      /* the previous frame's last input sample */
+static uint8_t *s_sram;
+static char s_save[256];
+static uint32_t s_save_crc;
+static bool s_save_failed;
+static bool s_sram_header;
+static uint32_t s_frames;
+static uint32_t s_conv_us;
+static uint32_t s_crc;
+
+static uint32_t be32(const uint8_t *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static bool is_pal(void)
+{
+    return (gwenesis_vdp_regs[1] & 0x08) != 0;
+}
+
+static void md_close(void);
+
+/* The save RAM's bytes in the save file: from its first address to its last, within 64 KB. */
+static void sram_span(uint8_t **p, size_t *n)
+{
+    unsigned off = gwenesis_sram_start & 0xFFFF;
+    size_t len = gwenesis_sram_end >= gwenesis_sram_start ? gwenesis_sram_end - gwenesis_sram_start + 1 : 0;
+    if (len > SRAM_SIZE - off) {
+        len = SRAM_SIZE - off;
+    }
+    *p = s_sram + off;
+    *n = len;
+}
+
+static bool md_open(const char *path, const char *save_path, char *err, size_t errlen)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        snprintf(err, errlen, "The file cannot be read");
+        return false;
+    }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (size < 0x200 || size > ROM_MAX + 512) {
+        fclose(f);
+        if (size > ROM_MAX + 512) {
+            snprintf(err, errlen, "Games over 4 MB are not supported");
+        } else {
+            snprintf(err, errlen, "Not a Genesis game (size %ld)", size);
+        }
+        return false;
+    }
+    s_rom = malloc(ROM_SPACE);          /* PSRAM: far too big for internal RAM */
+    s_idx_mem = plus_alloc_fast(IDX_W * IDX_H + 2 * IDX_PAD);
+    s_rgb = plus_alloc_pixels(IDX_W * IDX_H * 2);
+    VRAM = plus_alloc_fast(VRAM_MAX_SIZE);
+    s_sram = malloc(SRAM_SIZE);
+    s_snd = calloc(OUT_MAX * 2, sizeof(int16_t));
+    if (!s_rom || !s_idx_mem || !s_rgb || !VRAM || !s_sram || !s_snd) {
+        fclose(f);
+        snprintf(err, errlen, "Not enough memory");
+        md_close();
+        return false;
+    }
+    memset(s_rom, 0, ROM_SPACE);
+    size_t got = fread(s_rom, 1, (size_t)size, f);
+    fclose(f);
+    if (got != (size_t)size) {
+        snprintf(err, errlen, "The file cannot be read");
+        md_close();
+        return false;
+    }
+    s_rom_size = (size_t)size;
+    s_idx = s_idx_mem + IDX_PAD;
+
+    /* A Genesis cartridge says SEGA at $100 (after a 512-byte header in the interleaved .smd
+       format, where it is split across blocks: let those through) */
+    bool smd = s_rom[1] == 0x03 && s_rom[8] == 0xAA && s_rom[9] == 0xBB;
+    if (!smd && memcmp(s_rom + 0x100, "SEGA", 4) != 0 && memcmp(s_rom + 0x101, "SEGA", 4) != 0) {
+        snprintf(err, errlen, "Not a Genesis game (no SEGA header)");
+        md_close();
+        return false;
+    }
+    s_crc = plus_crc32(0, s_rom, s_rom_size);
+
+    /* Save RAM, from the header before gwenesis byte-swaps the ROM */
+    memset(s_sram, 0xFF, SRAM_SIZE);
+    size_t rom_bytes = smd ? s_rom_size - 512 : s_rom_size;
+    uint32_t start = 0x200000, end = 0x20FFFF;
+    s_sram_header = !smd && s_rom[0x1B0] == 'R' && s_rom[0x1B1] == 'A';
+    if (s_sram_header) {
+        uint32_t hs = be32(s_rom + 0x1B4), he = be32(s_rom + 0x1B8);
+        if (hs < he && hs >= 0x200000 && he < 0x400000) {
+            start = hs;
+            end = he;
+        }
+    }
+
+    load_cartridge(s_rom, s_rom_size);
+    power_on();
+    reset_emulation();
+
+    gwenesis_sram = s_sram;
+    gwenesis_sram_start = start & ~1u;  /* odd-byte save RAM: keep the even byte addressable too */
+    gwenesis_sram_end = end;
+    gwenesis_sram_written = 0;
+    gwenesis_sram_switchable = rom_bytes > 0x200000;
+    gwenesis_sram_on = !gwenesis_sram_switchable;
+
+    snprintf(s_save, sizeof(s_save), "%s", save_path ? save_path : "");
+    s_save_failed = false;
+    if (s_save[0]) {
+        f = fopen(s_save, "rb");
+        if (f) {
+            uint8_t *p;
+            size_t n;
+            sram_span(&p, &n);
+            if (fread(p, 1, n, f) < n) {
+                /* a shorter save file: the rest of the save RAM stays $FF */
+            }
+            fclose(f);
+        }
+    }
+    s_save_crc = plus_crc32(0, s_sram, SRAM_SIZE);
+
+    s_open = true;
+    s_frames = 0;
+    s_drawn = false;
+    s_phase = 0;
+    s_prev = 0;
+    s_frame = (plus_frame_t){.pixels = s_rgb, .w = 320, .h = 224, .stride = IDX_W};
+    return true;
+}
+
+static void set_buttons(uint32_t pad)
+{
+    /* Keyboard Z, X, C (touch left to right) are the Genesis A, B, C */
+    static const struct { uint32_t bit; int button; } map[] = {
+        {PAD_UP, GW_PAD_UP}, {PAD_DOWN, GW_PAD_DOWN}, {PAD_LEFT, GW_PAD_LEFT}, {PAD_RIGHT, GW_PAD_RIGHT},
+        {PAD_B, GW_PAD_A}, {PAD_A, GW_PAD_B}, {PAD_C, GW_PAD_C}, {PAD_START, GW_PAD_S},
+    };
+    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+        if (pad & map[i].bit) {
+            gwenesis_io_pad_press_button(0, map[i].button);
+        } else {
+            gwenesis_io_pad_release_button(0, map[i].button);
+        }
+    }
+}
+
+/* Mix the frame's FM and PSG samples and resample them to the player's rate. */
+static void make_sound(void)
+{
+    int n = ym2612_index;
+    if (sn76489_index < n) {
+        n = sn76489_index;
+    }
+    if (n <= 0) {
+        s_snd_frames = 0;
+        return;
+    }
+    int in_rate = is_pal() ? IN_RATE_PAL : IN_RATE_NTSC;
+    uint32_t step = (uint32_t)(((uint64_t)in_rate << 16) / PLUS_SAMPLE_RATE);
+    int out = 0;
+    uint32_t p = s_phase;
+    while ((int)(p >> 16) < n && out < OUT_MAX) {
+        int i = (int)(p >> 16);
+        int frac = (int)(p & 0xFFFF);
+        int a = i ? gwenesis_ym2612_buffer[i - 1] + gwenesis_sn76489_buffer[i - 1] : s_prev;
+        int b = gwenesis_ym2612_buffer[i] + gwenesis_sn76489_buffer[i];
+        int v = a + (int)(((int64_t)(b - a) * frac) >> 16);
+        v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+        s_snd[2 * out] = (int16_t)v;
+        s_snd[2 * out + 1] = (int16_t)v;
+        out++;
+        p += step;
+    }
+    s_phase = p - ((uint32_t)n << 16);
+    if ((int32_t)s_phase < 0) {
+        s_phase = 0;
+    }
+    s_prev = gwenesis_ym2612_buffer[n - 1] + gwenesis_sn76489_buffer[n - 1];
+    s_snd_frames = out;
+}
+
+static void md_run_frame(uint32_t pad, bool draw)
+{
+    set_buttons(pad);
+
+    int lines_per_frame = is_pal() ? LINES_PER_FRAME_PAL : LINES_PER_FRAME_NTSC;
+    int hint_counter = gwenesis_vdp_regs[10];
+    screen_width = REG12_MODE_H40 ? 320 : 256;
+    screen_height = is_pal() ? 240 : 224;
+    gwenesis_vdp_set_buffer((unsigned short *)s_idx);
+    gwenesis_vdp_render_config();
+
+    system_clock = 0;
+    zclk = 0;
+    ym2612_clock = 0;
+    ym2612_index = 0;
+    sn76489_clock = 0;
+    sn76489_index = 0;
+    scan_line = 0;
+
+    while (scan_line < lines_per_frame) {
+        m68k_run(system_clock + VDP_CYCLES_PER_LINE);
+        z80_run(system_clock + VDP_CYCLES_PER_LINE);
+
+        if (draw && scan_line < screen_height) {
+            gwenesis_vdp_render_line(scan_line);
+        }
+
+        /* the line counter interrupt reloads on these lines */
+        if (scan_line == 0 || scan_line > screen_height) {
+            hint_counter = REG10_LINE_COUNTER;
+        }
+        if (--hint_counter < 0) {
+            if (REG0_LINE_INTERRUPT != 0 && scan_line <= screen_height) {
+                hint_pending = 1;
+                if ((gwenesis_vdp_status & STATUS_VIRQPENDING) == 0) {
+                    m68k_update_irq(4);
+                }
+            }
+            hint_counter = REG10_LINE_COUNTER;
+        }
+
+        scan_line++;
+
+        /* vertical blank starts at the end of the last line shown */
+        if (scan_line == screen_height) {
+            if (REG1_VBLANK_INTERRUPT != 0) {
+                gwenesis_vdp_status |= STATUS_VIRQPENDING;
+                m68k_set_irq(6);
+            }
+            z80_irq_line(1);
+        }
+        if (scan_line == screen_height + 1) {
+            z80_irq_line(0);
+        }
+
+        system_clock += VDP_CYCLES_PER_LINE;
+    }
+
+    /* the sound chips catch up to the end of the frame */
+    gwenesis_SN76489_run(system_clock);
+    ym2612_run(system_clock);
+    m68k_rebase(system_clock);
+
+    make_sound();
+    s_frames++;
+    if (draw) {
+        s_drawn = true;
+    }
+}
+
+static const plus_frame_t *md_frame(void)
+{
+    if (s_drawn && s_open) {
+        int64_t t0 = plus_time_us();
+        int w = screen_width, h = screen_height;
+        for (int y = 0; y < h; y++) {
+            const uint8_t *src = s_idx + y * IDX_W;
+            uint16_t *dst = s_rgb + y * IDX_W;
+            for (int x = 0; x < w; x++) {
+                dst[x] = CRAM565[src[x]];
+            }
+        }
+        s_frame.w = w;
+        s_frame.h = h;
+        s_drawn = false;
+        s_conv_us = (uint32_t)(plus_time_us() - t0);
+    }
+    return &s_frame;
+}
+
+static int md_audio(const int16_t **stereo)
+{
+    *stereo = s_snd;
+    return s_snd_frames;
+}
+
+static float md_fps(void)
+{
+    /* 53693175 Hz / (3420 x 262), or 53203424 Hz / (3420 x 313) on PAL */
+    return s_open && is_pal() ? 49.70f : 59.92f;
+}
+
+static void md_reset(void)
+{
+    if (s_open) {
+        reset_emulation();
+    }
+}
+
+static bool md_flush(void)
+{
+    if (!s_open || !s_save[0] || !gwenesis_sram_written) {
+        return true;
+    }
+    uint32_t crc = plus_crc32(0, s_sram, SRAM_SIZE);
+    if (crc == s_save_crc) {
+        return !s_save_failed;
+    }
+    uint8_t *p;
+    size_t n;
+    sram_span(&p, &n);
+    FILE *f = fopen(s_save, "wb");
+    bool ok = f && fwrite(p, 1, n, f) == n;
+    if (f && fclose(f) != 0) {
+        ok = false;
+    }
+    s_save_failed = !ok;
+    if (ok) {
+        s_save_crc = crc;
+    }
+    return ok;
+}
+
+static void md_close(void)
+{
+    if (s_open) {
+        md_flush();
+        s_open = false;
+    }
+    gwenesis_sram = NULL;
+    gwenesis_sram_on = 0;
+    ROM_DATA = NULL;
+    free(s_rom);
+    s_rom = NULL;
+    free(s_idx_mem);
+    s_idx_mem = NULL;
+    s_idx = NULL;
+    free(s_rgb);
+    s_rgb = NULL;
+    free(VRAM);
+    VRAM = NULL;
+    free(s_sram);
+    s_sram = NULL;
+    free(s_snd);
+    s_snd = NULL;
+    s_snd_frames = 0;
+}
+
+static int md_status(char *buf, size_t len)
+{
+    if (!s_open) {
+        return snprintf(buf, len, "loaded=0");
+    }
+    return snprintf(buf, len, "pal=%d h40=%d crc=%08X sram=%d sram_on=%d sram_written=%d frames=%u conv_us=%u%s",
+                    is_pal(), REG12_MODE_H40 ? 1 : 0, (unsigned)s_crc, s_sram_header ? 1 : 0, gwenesis_sram_on,
+                    gwenesis_sram_written, (unsigned)s_frames, (unsigned)s_conv_us,
+                    s_save_failed ? " save=failed" : "");
+}
+
+const plus_core_t core_md = {
+    .id = "md",
+    .name = "Genesis",
+    .exts = ".md .bin .gen",
+    .keys = "A (Z), B (X), C (C), Start",
+    .buttons = 3,
+    .open = md_open,
+    .run_frame = md_run_frame,
+    .frame = md_frame,
+    .audio = md_audio,
+    .fps = md_fps,
+    .reset = md_reset,
+    .flush = md_flush,
+    .close = md_close,
+    .status = md_status,
+};

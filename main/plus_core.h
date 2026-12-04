@@ -21,6 +21,7 @@
 #define PAD_B      0x0020
 #define PAD_START  0x0040
 #define PAD_SELECT 0x0080
+#define PAD_C      0x0100       /* a third button: keyboard C or L */
 
 #define PLUS_SAMPLE_RATE 32000     /* every core's sound, 16-bit stereo */
 
@@ -35,6 +36,7 @@ typedef struct plus_core {
     const char *name;       /* shown in the menu */
     const char *exts;       /* accepted file extensions, lower case, space separated: ".nes" */
     const char *keys;       /* the buttons it uses, for the help line */
+    int buttons;            /* face buttons on the touch controls: 2 (B, A) or 3 (B, A, C) */
 
     /*
      * Load the game in `path`; its battery save, if the cartridge has one, lives in `save_path`
@@ -62,6 +64,7 @@ typedef struct plus_core {
 extern const plus_core_t core_nes;
 extern const plus_core_t core_sms;
 extern const plus_core_t core_gg;      /* the Master System core with the Game Gear folder */
+extern const plus_core_t core_md;
 
 /* All cores, NULL-terminated, in menu order. */
 extern const plus_core_t *const plus_cores[];

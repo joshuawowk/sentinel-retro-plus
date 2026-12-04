@@ -42,7 +42,7 @@ static uint32_t pad_bits(const char *s)
         const char *name;
         uint32_t bit;
     } names[] = {{"up", PAD_UP}, {"down", PAD_DOWN}, {"left", PAD_LEFT}, {"right", PAD_RIGHT}, {"a", PAD_A},
-                 {"b", PAD_B}, {"start", PAD_START}, {"select", PAD_SELECT}};
+                 {"b", PAD_B}, {"c", PAD_C}, {"start", PAD_START}, {"select", PAD_SELECT}};
     uint32_t bits = 0;
     char buf[96];
     snprintf(buf, sizeof(buf), "%s", s);
