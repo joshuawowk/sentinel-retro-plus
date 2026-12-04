@@ -224,9 +224,13 @@ if wait_for state playing 10; then
     FPS=$(field "$S" fps); EU=$(field "$P" emu_us)
     gt "$FPS" 59 && pass "Genesis at full speed ($FPS fps)" || fail "Genesis at full speed ($FPS fps)"
     [ "$(field "$P" video_failed)" = 0 ] && pass "Genesis pictures through the accelerator" || fail "Genesis pictures ($P)"
-    gt "$(field "$P" shown)" "$(( $(field "$P" frames) * 4 / 10 ))" && pass "Genesis shows its frames" \
-        || fail "Genesis shows its frames ($P)"
+    # The test game keeps the 68000 and the Z80 busy, as games do: about 14 ms of the 16.7 on the
+    # main core (2026-12-04); the sound and the colour conversion run on the other core
+    gt 16000 "$EU" && pass "a Genesis frame emulated in under 16 ms (emu_us=$EU)" || fail "Genesis frame time ($P)"
+    gt "$(field "$P" shown)" "$(( $(field "$P" frames) * 85 / 100 ))" && pass "Genesis shows nearly every frame" \
+        || fail "Genesis shows nearly every frame ($P)"
     gt "$(field "$P" audio_us)" 0 && pass "Genesis sound written to the speaker" || fail "Genesis sound ($P)"
+    [ "$(field "$S" lost)" = 0 ] && pass "no sound chip write dropped" || fail "sound chip writes dropped ($S)"
     echo "$S" | grep -q "h40=1" && pass "Genesis 40-cell mode (320 wide)" || fail "Genesis 40-cell mode ($S)"
     shot 30-md
     G0=$(pic); sleep 0.5; G1=$(pic)
