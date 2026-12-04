@@ -11,6 +11,11 @@
  * them into 32 kHz stereo for the player. frame() turns the indexes into RGB565 through the
  * VDP's palette.
  *
+ * The YM2612 only keeps its timers running during the frame and records what the CPUs write to
+ * it (its deferred mode); post_frame() makes the frame's FM sound from that record and mixes it,
+ * on the other CPU core while the next frame is emulated when the player runs it there. So
+ * audio() returns the sound of the frame post_frame() last finished.
+ *
  * Save RAM: the cartridge header says where it is ("RA" at $1B0); a game without one gets 64 KB
  * at $200000 if its ROM is 2 MB or less, as on most emulators. The save file is written only
  * once the game has written to it.
@@ -84,8 +89,24 @@ static uint16_t s_pal[2][CRAM_MAX_SIZE * 4];    /* each picture's palette, as at
 static uint16_t *s_rgb;
 static bool s_drawn;                    /* s_ready holds a picture frame() has not converted */
 static plus_frame_t s_frame;
-static int16_t *s_snd;                  /* stereo, interleaved */
-static int s_snd_frames;
+#define YM_WRITES_MAX 8192              /* YM2612 writes a frame: sample playback writes thousands */
+
+/* What post_frame() needs from a frame: two, one for the frame being emulated */
+typedef struct {
+    const ym2612_frame_t *ym;           /* the YM2612's record */
+    int n;                              /* input samples */
+    int in_rate;                        /* their rate */
+    int16_t psg[YM_BUFFER_LEN];         /* the PSG's samples */
+} sound_job_t;
+static sound_job_t s_job[2];
+static int s_job_cur;                   /* the one run_frame() fills */
+static bool s_job_pending;              /* the other holds a frame post_frame() has not done */
+
+static int16_t *s_snd[2];               /* 32 kHz stereo, interleaved: audio() hands out one */
+static int s_snd_frames[2];
+static int s_snd_ready;                 /* the one post_frame() finished last */
+static uint32_t s_ym_lost;              /* YM2612 writes dropped from full records */
+static uint32_t s_post_us;
 static uint32_t s_phase;                /* resampler position in the frame's input, 16.16 */
 static int s_prev;                      /* the previous frame's last input sample */
 static uint8_t *s_sram;
@@ -147,8 +168,9 @@ static bool md_open(const char *path, const char *save_path, char *err, size_t e
     s_rgb = plus_alloc_pixels(IDX_W * IDX_H * 2);
     VRAM = plus_alloc_fast(VRAM_MAX_SIZE);
     s_sram = malloc(SRAM_SIZE);
-    s_snd = calloc(OUT_MAX * 2, sizeof(int16_t));
-    if (!s_rom || !s_idx_mem[0] || !s_idx_mem[1] || !s_rgb || !VRAM || !s_sram || !s_snd) {
+    s_snd[0] = calloc(OUT_MAX * 2, sizeof(int16_t));
+    s_snd[1] = calloc(OUT_MAX * 2, sizeof(int16_t));
+    if (!s_rom || !s_idx_mem[0] || !s_idx_mem[1] || !s_rgb || !VRAM || !s_sram || !s_snd[0] || !s_snd[1]) {
         fclose(f);
         snprintf(err, errlen, "Not enough memory");
         md_close();
@@ -214,6 +236,11 @@ static bool md_open(const char *path, const char *save_path, char *err, size_t e
     load_cartridge(s_rom, s_rom_size);
     power_on();
     reset_emulation();
+    if (!YM2612SetDeferred(YM_WRITES_MAX)) {
+        snprintf(err, errlen, "Not enough memory");
+        md_close();
+        return false;
+    }
 
     gwenesis_sram = s_sram;
     gwenesis_sram_start = start & ~1u;  /* odd-byte save RAM: keep the even byte addressable too */
@@ -243,6 +270,11 @@ static bool md_open(const char *path, const char *save_path, char *err, size_t e
     __atomic_store_n(&s_drawn, false, __ATOMIC_RELEASE);
     s_phase = 0;
     s_prev = 0;
+    s_job_cur = 0;
+    __atomic_store_n(&s_job_pending, false, __ATOMIC_RELEASE);
+    s_snd_ready = 0;
+    s_snd_frames[0] = s_snd_frames[1] = 0;
+    s_ym_lost = 0;
     s_frame = (plus_frame_t){.pixels = s_rgb, .w = 320, .h = 224, .stride = IDX_W};
     return true;
 }
@@ -264,29 +296,25 @@ static void set_buttons(uint32_t pad)
 }
 
 /* Mix the frame's FM and PSG samples and resample them to the player's rate. */
-static void make_sound(void)
+static int mix(const sound_job_t *j, int16_t *snd)
 {
-    int n = ym2612_index;
-    if (sn76489_index < n) {
-        n = sn76489_index;
-    }
+    int n = j->n;
     if (n <= 0) {
-        s_snd_frames = 0;
-        return;
+        return 0;
     }
-    int in_rate = is_pal() ? IN_RATE_PAL : IN_RATE_NTSC;
-    uint32_t step = (uint32_t)(((uint64_t)in_rate << 16) / PLUS_SAMPLE_RATE);
+    const int16_t *fm = gwenesis_ym2612_buffer, *psg = j->psg;
+    uint32_t step = (uint32_t)(((uint64_t)j->in_rate << 16) / PLUS_SAMPLE_RATE);
     int out = 0;
     uint32_t p = s_phase;
     while ((int)(p >> 16) < n && out < OUT_MAX) {
         int i = (int)(p >> 16);
         int frac = (int)(p & 0xFFFF);
-        int a = i ? gwenesis_ym2612_buffer[i - 1] + gwenesis_sn76489_buffer[i - 1] : s_prev;
-        int b = gwenesis_ym2612_buffer[i] + gwenesis_sn76489_buffer[i];
+        int a = i ? fm[i - 1] + psg[i - 1] : s_prev;
+        int b = fm[i] + psg[i];
         int v = a + (int)(((int64_t)(b - a) * frac) >> 16);
         v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
-        s_snd[2 * out] = (int16_t)v;
-        s_snd[2 * out + 1] = (int16_t)v;
+        snd[2 * out] = (int16_t)v;
+        snd[2 * out + 1] = (int16_t)v;
         out++;
         p += step;
     }
@@ -294,8 +322,26 @@ static void make_sound(void)
     if ((int32_t)s_phase < 0) {
         s_phase = 0;
     }
-    s_prev = gwenesis_ym2612_buffer[n - 1] + gwenesis_sn76489_buffer[n - 1];
-    s_snd_frames = out;
+    s_prev = fm[n - 1] + psg[n - 1];
+    return out;
+}
+
+/* The sound of the frame run_frame() finished last: the YM2612's samples from its record, mixed
+   with the PSG's. Runs on the other CPU core when the player has one for it (parallel_frame). */
+static void md_post_frame(void)
+{
+    if (!s_open || !__atomic_load_n(&s_job_pending, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+    int64_t t0 = plus_time_us();
+    const sound_job_t *j = &s_job[s_job_cur ^ 1];
+    YM2612Synth(j->ym, gwenesis_ym2612_buffer);
+    int k = s_snd_ready ^ 1;
+    s_snd_frames[k] = mix(j, s_snd[k]);
+    s_ym_lost += (uint32_t)j->ym->lost;
+    s_snd_ready = k;
+    __atomic_store_n(&s_job_pending, false, __ATOMIC_RELEASE);
+    s_post_us = (uint32_t)(plus_time_us() - t0);
 }
 
 static void md_run_frame(uint32_t pad, bool draw)
@@ -313,6 +359,7 @@ static void md_run_frame(uint32_t pad, bool draw)
     zclk = 0;
     ym2612_clock = 0;
     ym2612_index = 0;
+    YM2612BeginFrame();
     sn76489_clock = 0;
     sn76489_index = 0;
     scan_line = 0;
@@ -374,7 +421,18 @@ static void md_run_frame(uint32_t pad, bool draw)
     ym2612_run(system_clock);
     m68k_rebase(system_clock);
 
-    make_sound();
+    /* what post_frame() needs, in the job run_frame() does not fill next */
+    sound_job_t *j = &s_job[s_job_cur];
+    j->ym = YM2612EndFrame();
+    j->n = ym2612_index < sn76489_index ? ym2612_index : sn76489_index;
+    if (j->n > YM_BUFFER_LEN) {
+        j->n = YM_BUFFER_LEN;
+    }
+    memcpy(j->psg, gwenesis_sn76489_buffer, (size_t)j->n * sizeof(j->psg[0]));
+    j->in_rate = is_pal() ? IN_RATE_PAL : IN_RATE_NTSC;
+    s_job_cur ^= 1;
+    __atomic_store_n(&s_job_pending, true, __ATOMIC_RELEASE);
+
     s_m68k_us = (uint32_t)t_m68k;
     s_z80_us = (uint32_t)t_z80;
     if (draw) {
@@ -418,8 +476,8 @@ static const plus_frame_t *md_frame(void)
 
 static int md_audio(const int16_t **stereo)
 {
-    *stereo = s_snd;
-    return s_snd_frames;
+    *stereo = s_snd[s_snd_ready];
+    return s_snd_frames[s_snd_ready];
 }
 
 static float md_fps(void)
@@ -432,6 +490,7 @@ static void md_reset(void)
 {
     if (s_open) {
         reset_emulation();
+        __atomic_store_n(&s_job_pending, false, __ATOMIC_RELEASE);   /* its writes were for the old chip */
     }
 }
 
@@ -481,9 +540,12 @@ static void md_close(void)
     VRAM = NULL;
     free(s_sram);
     s_sram = NULL;
-    free(s_snd);
-    s_snd = NULL;
-    s_snd_frames = 0;
+    YM2612SetDeferred(0);
+    for (int i = 0; i < 2; i++) {
+        free(s_snd[i]);
+        s_snd[i] = NULL;
+        s_snd_frames[i] = 0;
+    }
 }
 
 static int md_status(char *buf, size_t len)
@@ -493,10 +555,11 @@ static int md_status(char *buf, size_t len)
     }
     return snprintf(buf, len,
                     "pal=%d h40=%d crc=%08X sram=%d sram_on=%d sram_written=%d frames=%u conv_us=%u m68k_us=%u "
-                    "z80_us=%u vdp_us=%u end_us=%u%s",
+                    "z80_us=%u vdp_us=%u end_us=%u post_us=%u ym_lost=%u%s",
                     is_pal(), REG12_MODE_H40 ? 1 : 0, (unsigned)s_crc, s_sram_header ? 1 : 0, gwenesis_sram_on,
                     gwenesis_sram_written, (unsigned)s_frames, (unsigned)s_conv_us, (unsigned)s_m68k_us,
-                    (unsigned)s_z80_us, (unsigned)s_vdp_us, (unsigned)s_end_us, s_save_failed ? " save=failed" : "");
+                    (unsigned)s_z80_us, (unsigned)s_vdp_us, (unsigned)s_end_us,
+                    (unsigned)s_post_us, (unsigned)s_ym_lost, s_save_failed ? " save=failed" : "");
 }
 
 const plus_core_t core_md = {
@@ -508,6 +571,7 @@ const plus_core_t core_md = {
     .parallel_frame = true,
     .open = md_open,
     .run_frame = md_run_frame,
+    .post_frame = md_post_frame,
     .frame = md_frame,
     .audio = md_audio,
     .fps = md_fps,

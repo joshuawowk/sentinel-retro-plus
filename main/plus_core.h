@@ -37,8 +37,9 @@ typedef struct plus_core {
     const char *exts;       /* accepted file extensions, lower case, space separated: ".nes" */
     const char *keys;       /* the buttons it uses, for the help line */
     int buttons;            /* face buttons on the touch controls: 2 (B, A) or 3 (B, A, C) */
-    /* The core keeps two pictures: frame() may run on the other CPU core while the next
-     * run_frame() runs, and the player waits for it to return as soon as that run_frame() ends. */
+    /* The core keeps two pictures (and two sounds): frame() and post_frame() may run on the
+     * other CPU core while the next run_frame() runs, and the player waits for them to return as
+     * soon as that run_frame() ends. */
     bool parallel_frame;
 
     /*
@@ -48,11 +49,16 @@ typedef struct plus_core {
     bool (*open)(const char *path, const char *save_path, char *err, size_t errlen);
     /* Emulate one frame with these buttons held; draw it only if `draw`. */
     void (*run_frame)(uint32_t pad, bool draw);
+    /* Optional: finish the frame run_frame() emulated last (its sound), on the other CPU core
+     * while the next run_frame() runs when parallel_frame is set; audio() then returns that
+     * frame's sound. Called once after each run_frame(); NULL if run_frame() does it all. */
+    void (*post_frame)(void);
     /* The last drawn picture (valid until the next run_frame). The core turns it into RGB565
      * when this is first called after a drawn frame, into the buffer it gave last time: call it
      * only once the video engine is done with that picture. */
     const plus_frame_t *(*frame)(void);
-    /* The sound of the last run_frame: interleaved stereo samples; returns the frame count. */
+    /* The sound of the last run_frame (of the last post_frame, for a core that has one):
+     * interleaved stereo samples; returns the frame count. */
     int (*audio)(const int16_t **stereo);
     /* Frames per second the console makes (NTSC 60.1, PAL 50). */
     float (*fps)(void);

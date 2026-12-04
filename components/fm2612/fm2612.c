@@ -168,6 +168,7 @@
 */
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 
@@ -667,6 +668,13 @@ typedef struct ym2612_state
 
 /* the emulated chip */
 static ym2612_state ym2612_chip;
+
+/* Retro Plus, deferred mode (YM2612SetDeferred): the emulation side's copy of the chip, which
+   keeps only its timers and status flags running, and the two frames' records of writes. */
+static ym2612_state ym2612_shadow;
+static int deferred;
+static ym2612_frame_t *rec[2];
+static int rec_cur, rec_cap;
 
 /* DAC precision: low bits cleared from each channel output (see YM2612Config) */
 static int32_t output_nandmask = 0;
@@ -1945,9 +1953,8 @@ static void init_tables(void)
 /*******************************************************************************/
 
 /* Generate mono samples */
-static void ym2612_update_one(int16_t *buffer, int length)
+static void ym2612_update_one(ym2612_state *F2612, int16_t *buffer, int length)
 {
-	ym2612_state *F2612 = &ym2612_chip;
 	fm2612_FM_OPN *OPN   = &F2612->OPN;
 	int32_t *out_fm = OPN->out_fm;
 	int i;
@@ -2075,6 +2082,29 @@ static void ym2612_update_one(int16_t *buffer, int length)
 		}
 
 		/* timer B control */
+		timer_b_tick(&OPN->ST);
+	}
+}
+
+/* Retro Plus: the per-sample timer work of ym2612_update_one alone, for the emulation side of the
+   deferred mode: the status flags come out the same without making any sound. */
+static void ym2612_timers(ym2612_state *F2612, int length)
+{
+	fm2612_FM_OPN *OPN = &F2612->OPN;
+	fm2612_FM_CH *ch3 = &F2612->CH[2];
+
+	for (int i = 0; i < length; i++)
+	{
+		OPN->SL3.key_csm <<= 1;
+		timer_a_tick(OPN, ch3);
+		if (OPN->SL3.key_csm & 2)
+		{
+			FM_KEYOFF_CSM(ch3,SLOT1);
+			FM_KEYOFF_CSM(ch3,SLOT2);
+			FM_KEYOFF_CSM(ch3,SLOT3);
+			FM_KEYOFF_CSM(ch3,SLOT4);
+			OPN->SL3.key_csm = 0;
+		}
 		timer_b_tick(&OPN->ST);
 	}
 }
@@ -2207,12 +2237,14 @@ void YM2612Init(void)
 	static int tables_done = 0;
 
 	memset(&ym2612_chip, 0, sizeof(ym2612_chip));
+	memset(&ym2612_shadow, 0, sizeof(ym2612_shadow));
 	if (!tables_done)
 	{
 		init_tables();
 		tables_done = 1;
 	}
 	ym2612_reset_chip(&ym2612_chip);
+	ym2612_reset_chip(&ym2612_shadow);
 }
 
 /* DAC precision in bits (9 on a real YM2612, 14 = none): as MAME's output_bits */
@@ -2226,6 +2258,7 @@ void YM2612Config(unsigned char dac_bits)
 void YM2612ResetChip(void)
 {
 	ym2612_reset_chip(&ym2612_chip);
+	ym2612_reset_chip(&ym2612_shadow);
 }
 
 /* Run the chip up to master clock `target`: one sample per AUDIO_FREQ_DIVISOR master clocks,
@@ -2240,7 +2273,10 @@ void ym2612_run(int target)
 	samples = (target - ym2612_clock) / AUDIO_FREQ_DIVISOR;
 	if (samples <= 0)
 		return;
-	ym2612_update_one(gwenesis_ym2612_buffer + ym2612_index, samples);
+	if (deferred)
+		ym2612_timers(&ym2612_shadow, samples);
+	else
+		ym2612_update_one(&ym2612_chip, gwenesis_ym2612_buffer + ym2612_index, samples);
 	ym2612_index += samples;
 	ym2612_clock = ym2612_index * AUDIO_FREQ_DIVISOR;
 }
@@ -2249,14 +2285,98 @@ void YM2612Write(unsigned int a, unsigned int v, int target)
 {
 	if (GWENESIS_AUDIO_ACCURATE == 1)
 		ym2612_run(target);
-	ym2612_write(&ym2612_chip, a, v);
+	if (deferred)
+	{
+		ym2612_frame_t *f = rec[rec_cur];
+		if (f->n < rec_cap)
+		{
+			f->w[f->n].sample = (uint16_t)ym2612_index;
+			f->w[f->n].a = (uint8_t)a;
+			f->w[f->n].v = (uint8_t)v;
+			f->n++;
+		}
+		else
+			f->lost++;
+		ym2612_write(&ym2612_shadow, a, v);
+	}
+	else
+		ym2612_write(&ym2612_chip, a, v);
 }
 
 unsigned int YM2612Read(int target)
 {
 	if (GWENESIS_AUDIO_ACCURATE == 1)
 		ym2612_run(target);
-	return ym2612_chip.OPN.ST.status;
+	return deferred ? ym2612_shadow.OPN.ST.status : ym2612_chip.OPN.ST.status;
+}
+
+/*******************************************************************************/
+/*      Retro Plus: synthesis deferred to the end of the frame                 */
+/*******************************************************************************/
+
+int YM2612SetDeferred(int writes_per_frame)
+{
+	free(rec[0]);
+	free(rec[1]);
+	rec[0] = rec[1] = NULL;
+	deferred = 0;
+	rec_cap = 0;
+	if (writes_per_frame <= 0)
+		return 1;
+	size_t size = sizeof(ym2612_frame_t) + (size_t)writes_per_frame * sizeof(ym2612_write_t);
+	rec[0] = calloc(1, size);
+	rec[1] = calloc(1, size);
+	if (!rec[0] || !rec[1])
+	{
+		free(rec[0]);
+		free(rec[1]);
+		rec[0] = rec[1] = NULL;
+		return 0;
+	}
+	rec_cap = writes_per_frame;
+	rec_cur = 0;
+	/* the emulation side starts as a copy of the chip */
+	memcpy(&ym2612_shadow, &ym2612_chip, sizeof(ym2612_shadow));
+	ym2612_postload(&ym2612_shadow);
+	deferred = 1;
+	return 1;
+}
+
+void YM2612BeginFrame(void)
+{
+	if (deferred)
+	{
+		rec[rec_cur]->n = 0;
+		rec[rec_cur]->lost = 0;
+		rec[rec_cur]->samples = 0;
+	}
+}
+
+const ym2612_frame_t *YM2612EndFrame(void)
+{
+	if (!deferred)
+		return NULL;
+	ym2612_frame_t *f = rec[rec_cur];
+	f->samples = ym2612_index;
+	rec_cur ^= 1;
+	return f;
+}
+
+void YM2612Synth(const ym2612_frame_t *f, int16_t *out)
+{
+	int pos = 0;
+	for (int i = 0; i < f->n; i++)
+	{
+		int at = f->w[i].sample;
+		if (at > pos)
+		{
+			ym2612_update_one(&ym2612_chip, out + pos, at - pos);
+			pos = at;
+		}
+		ym2612_write(&ym2612_chip, f->w[i].a, f->w[i].v);
+	}
+	if (f->samples > pos)
+		ym2612_update_one(&ym2612_chip, out + pos, f->samples - pos);
 }
 
 void gwenesis_ym2612_save_state(void)

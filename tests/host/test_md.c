@@ -207,10 +207,19 @@ static void model_distinct(const char *name, const scene_t *s)
 static const plus_core_t *core = &core_md;
 static char dir[512];
 
+/* one frame as the player runs it without a second core: run_frame, then post_frame */
+static void step(uint32_t pad, bool draw)
+{
+    core->run_frame(pad, draw);
+    if (core->post_frame) {
+        core->post_frame();
+    }
+}
+
 static void frames(uint32_t pad, int n)
 {
     while (n-- > 0) {
-        core->run_frame(pad, true);
+        step(pad, true);
     }
 }
 
@@ -424,7 +433,7 @@ static void test_plain(void)
     long total = 0;
     int16_t lo = 32767, hi = -32768;
     for (int i = 0; i < 60; i++) {
-        core->run_frame(0, true);
+        step(0, true);
         long e;
         ym_c += crossings(gwenesis_ym2612_buffer, ym2612_index, &e);
         ym_e += e;
@@ -458,8 +467,8 @@ static void test_plain(void)
     report(fps >= 59.85f && fps <= 59.99f, "fps 59.92", "%.4f", fps);
 
     /* frames run without drawing still run the program */
-    core->run_frame(PAD_LEFT, false);
-    core->run_frame(PAD_LEFT, false);
+    step(PAD_LEFT, false);
+    step(PAD_LEFT, false);
     frames(0, 1);
     s.hs = (s.hs - 2) & 0x1FF;
     compare("two frames run without drawing still scroll, every pixel", &s);
@@ -557,7 +566,7 @@ static void test_pal(void)
     report(fps >= 49.6f && fps <= 49.8f, "PAL: fps 49.70", "%.4f", fps);
     int min_n = 1 << 30, max_n = 0, ym_min = 1 << 30, ym_max = 0;
     for (int i = 0; i < 50; i++) {
-        core->run_frame(0, true);
+        step(0, true);
         const int16_t *snd;
         int n = core->audio(&snd);
         if (n < min_n) min_n = n;

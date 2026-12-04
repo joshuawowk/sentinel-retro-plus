@@ -10,10 +10,12 @@
  * PPA has finished with the last one, so one buffer is enough. When a frame takes longer than the console's frame, the
  * next picture is skipped (never two in a row).
  *
- * A core that keeps two pictures (parallel_frame) has its pictures converted and handed to the PPA
- * by a task on the other CPU core, the presenter, while this one emulates the next frame. The
- * presenter owns the picture until it is idle again: the game loop waits for that before touching
- * the screen itself (menus, leaving) and before handing it the next picture.
+ * A core that keeps two pictures (parallel_frame) has each frame finished by a task on the other
+ * CPU core, the presenter, while this one emulates the next frame: the core's post_frame() (its
+ * sound), then the picture converted and handed to the PPA. The presenter owns the picture and
+ * the core's finished state until it is idle again: the game loop waits for that before touching
+ * either (menus, reset, leaving) and before handing it the next frame. The sound written each
+ * frame is then the frame before's.
  */
 #include <errno.h>
 #include <stdio.h>
@@ -86,6 +88,7 @@ static struct {
     TaskHandle_t task;
     SemaphoreHandle_t go, idle;
     const plus_core_t *core;
+    bool draw;                          /* the frame handed over has a picture */
     int lw, lh;
 } s_pres;
 
@@ -94,10 +97,15 @@ static void presenter_task(void *arg)
     (void)arg;
     for (;;) {
         xSemaphoreTake(s_pres.go, portMAX_DELAY);
-        int64_t t0 = esp_timer_get_time();
-        present(s_pres.core, &s_pres.lw, &s_pres.lh);
-        g_app.present_us = (uint32_t)(esp_timer_get_time() - t0);
-        video_finish();                 /* shown: nothing left pending for the game loop */
+        if (s_pres.core->post_frame) {
+            s_pres.core->post_frame();
+        }
+        if (s_pres.draw) {
+            int64_t t0 = esp_timer_get_time();
+            present(s_pres.core, &s_pres.lw, &s_pres.lh);
+            g_app.present_us = (uint32_t)(esp_timer_get_time() - t0);
+            video_finish();             /* shown: nothing left pending for the game loop */
+        }
         xSemaphoreGive(s_pres.idle);
     }
 }
@@ -181,6 +189,9 @@ bool play_run(const plus_core_t *core, const char *path)
             break;
         }
         if (req == REQ_RESET) {
+            if (par) {
+                presenter_wait();
+            }
             core->reset();
         }
         if (req == REQ_MENU || menu) {
@@ -215,12 +226,23 @@ bool play_run(const plus_core_t *core, const char *path)
         int64_t t1 = esp_timer_get_time();
         g_app.emu_us = (uint32_t)(t1 - t0);
         g_app.frames++;
-        if (draw && par) {
-            presenter_wait();               /* done with the picture before this one */
+        const int16_t *snd;
+        int n;
+        if (par) {
+            presenter_wait();               /* the frame before this one: finished */
+            n = core->audio(&snd);          /* its sound */
+            s_pres.draw = draw;
             xSemaphoreGive(s_pres.go);
-        } else if (draw) {
-            present(core, &lw, &lh);
         } else {
+            if (core->post_frame) {
+                core->post_frame();
+            }
+            if (draw) {
+                present(core, &lw, &lh);
+            }
+            n = core->audio(&snd);
+        }
+        if (!draw) {
             g_app.skipped++;
         }
         int64_t t2 = esp_timer_get_time();
@@ -228,8 +250,6 @@ bool play_run(const plus_core_t *core, const char *path)
             g_app.present_us = (uint32_t)(t2 - t1);
         }
 
-        const int16_t *snd;
-        int n = core->audio(&snd);
         if (audio_ready()) {
             audio_write(snd, n);
             g_app.audio_us = audio_write_us();

@@ -17,6 +17,29 @@ extern int16_t gwenesis_ym2612_buffer[];
 extern int ym2612_index;
 extern int ym2612_clock;
 
+/* Retro Plus: deferred synthesis. After YM2612SetDeferred(n), YM2612Write, YM2612Read and
+   ym2612_run keep only the chip's timers and status flags running (ym2612_index still counts the
+   samples) and record up to n writes a frame with the sample each lands on; nothing is written to
+   gwenesis_ym2612_buffer. Call YM2612BeginFrame() as each frame starts (with ym2612_clock and
+   ym2612_index at 0) and YM2612EndFrame() after the last ym2612_run() of the frame; then
+   YM2612Synth() makes that frame's samples into `out`, the same samples as without deferral. The
+   two records are used in turn: a frame's YM2612Synth() must return before the frame after next
+   begins. YM2612SetDeferred(0) goes back to the direct mode. */
+typedef struct {
+	uint16_t sample;    /* sample index in the frame */
+	uint8_t a, v;       /* port (0..3) and value, as YM2612Write got them */
+} ym2612_write_t;
+typedef struct {
+	int samples;        /* the frame's sample count */
+	int n;              /* writes recorded */
+	int lost;           /* writes past the record's room, dropped */
+	ym2612_write_t w[];
+} ym2612_frame_t;
+extern int YM2612SetDeferred(int writes_per_frame);    /* 0 if out of memory */
+extern void YM2612BeginFrame(void);
+extern const ym2612_frame_t *YM2612EndFrame(void);
+extern void YM2612Synth(const ym2612_frame_t *f, int16_t *out);
+
 extern void YM2612Init(void);
 extern void YM2612Config(unsigned char dac_bits);
 extern void YM2612ResetChip(void);
