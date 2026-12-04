@@ -25,6 +25,21 @@ void gwenesis_SN76489_Reset(void);
 void gwenesis_SN76489_Write(int data, int target);
 /* Make the samples up to master clock `target`. */
 void gwenesis_SN76489_run(int target);
+/* Deferred mode, as the YM2612's (ym2612.h): after gwenesis_SN76489_SetDeferred(n) the two
+   calls above only count samples and record up to n writes a frame with the sample each lands on;
+   BeginFrame as the frame starts, EndFrame after its last run, then Synth makes that frame's
+   samples into `out`, the same samples as without deferral. A frame's Synth must return before
+   the frame after next begins. SetDeferred(0) goes back to the direct mode. */
+typedef struct {
+    int samples;            /* the frame's sample count */
+    int n;                  /* writes recorded */
+    int lost;               /* writes past the record's room, dropped */
+    struct { uint16_t sample; uint8_t data; } w[];
+} gwenesis_sn76489_frame_t;
+int gwenesis_SN76489_SetDeferred(int writes_per_frame);    /* 0 if out of memory */
+void gwenesis_SN76489_BeginFrame(void);
+const gwenesis_sn76489_frame_t *gwenesis_SN76489_EndFrame(void);
+void gwenesis_SN76489_Synth(const gwenesis_sn76489_frame_t *f, int16_t *out);
 void gwenesis_sn76489_save_state(void);
 void gwenesis_sn76489_load_state(void);
 

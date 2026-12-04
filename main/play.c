@@ -7,8 +7,8 @@
  * One frame: read the controls, emulate, hand the picture to the PPA, queue the sound. Writing the
  * sound blocks while the sound buffer is full, which holds the game to the console's own speed;
  * meanwhile the PPA scales the picture. The core turns its next picture into RGB565 only once the
- * PPA has finished with the last one, so one buffer is enough. When a frame takes longer than the console's frame, the
- * next picture is skipped (never two in a row).
+ * PPA has finished with the last one, so one buffer is enough. While the frames take longer than
+ * the console's, the next picture is skipped (never two in a row).
  *
  * A core that keeps two pictures (parallel_frame) has each frame finished by a task on the other
  * CPU core, the presenter, while this one emulates the next frame: the core's post_frame() (its
@@ -168,6 +168,7 @@ bool play_run(const plus_core_t *core, const char *path)
     }
     const float frame_us = 1e6f / core->fps();
     bool skip_next = false;
+    int64_t behind = 0;                 /* time over the console's frames so far, banked */
     int64_t fps_t0 = esp_timer_get_time();
     uint32_t fps_frames = 0;
     int64_t deadline = fps_t0;
@@ -216,6 +217,7 @@ bool play_run(const plus_core_t *core, const char *path)
             video_refresh_layout();
             deadline = esp_timer_get_time();
             fps_t0 = deadline;
+            behind = 0;
             fps_frames = 0;
             continue;
         }
@@ -266,8 +268,16 @@ bool play_run(const plus_core_t *core, const char *path)
                 deadline = now;
             }
         }
-        /* A frame that took longer than the console's skips the next picture */
-        skip_next = !skip_next && (t2 - t0) > (int64_t)frame_us;
+        /* A picture is skipped (never two in a row) while the frames so far took longer than the
+           console's. Time ahead is banked up to one frame (the sound queue holds four), time
+           behind up to two, so that a slow patch does not leave pictures skipped long after. */
+        behind += (t2 - t0) - (int64_t)frame_us;
+        if (behind < -(int64_t)frame_us) {
+            behind = -(int64_t)frame_us;
+        } else if (behind > 2 * (int64_t)frame_us) {
+            behind = 2 * (int64_t)frame_us;
+        }
+        skip_next = !skip_next && behind > 0;
 
         fps_frames++;
         int64_t now = esp_timer_get_time();

@@ -90,13 +90,14 @@ static uint16_t *s_rgb;
 static bool s_drawn;                    /* s_ready holds a picture frame() has not converted */
 static plus_frame_t s_frame;
 #define YM_WRITES_MAX 8192              /* YM2612 writes a frame: sample playback writes thousands */
+#define PSG_WRITES_MAX 4096
 
 /* What post_frame() needs from a frame: two, one for the frame being emulated */
 typedef struct {
     const ym2612_frame_t *ym;           /* the YM2612's record */
+    const gwenesis_sn76489_frame_t *psg;    /* the PSG's */
     int n;                              /* input samples */
     int in_rate;                        /* their rate */
-    int16_t psg[YM_BUFFER_LEN];         /* the PSG's samples */
 } sound_job_t;
 static sound_job_t s_job[2];
 static int s_job_cur;                   /* the one run_frame() fills */
@@ -105,7 +106,7 @@ static bool s_job_pending;              /* the other holds a frame post_frame() 
 static int16_t *s_snd[2];               /* 32 kHz stereo, interleaved: audio() hands out one */
 static int s_snd_frames[2];
 static int s_snd_ready;                 /* the one post_frame() finished last */
-static uint32_t s_ym_lost;              /* YM2612 writes dropped from full records */
+static uint32_t s_lost;                 /* sound chip writes dropped from full records */
 static uint32_t s_post_us;
 static uint32_t s_phase;                /* resampler position in the frame's input, 16.16 */
 static int s_prev;                      /* the previous frame's last input sample */
@@ -236,7 +237,7 @@ static bool md_open(const char *path, const char *save_path, char *err, size_t e
     load_cartridge(s_rom, s_rom_size);
     power_on();
     reset_emulation();
-    if (!YM2612SetDeferred(YM_WRITES_MAX)) {
+    if (!YM2612SetDeferred(YM_WRITES_MAX) || !gwenesis_SN76489_SetDeferred(PSG_WRITES_MAX)) {
         snprintf(err, errlen, "Not enough memory");
         md_close();
         return false;
@@ -274,7 +275,7 @@ static bool md_open(const char *path, const char *save_path, char *err, size_t e
     __atomic_store_n(&s_job_pending, false, __ATOMIC_RELEASE);
     s_snd_ready = 0;
     s_snd_frames[0] = s_snd_frames[1] = 0;
-    s_ym_lost = 0;
+    s_lost = 0;
     s_frame = (plus_frame_t){.pixels = s_rgb, .w = 320, .h = 224, .stride = IDX_W};
     return true;
 }
@@ -302,7 +303,7 @@ static int mix(const sound_job_t *j, int16_t *snd)
     if (n <= 0) {
         return 0;
     }
-    const int16_t *fm = gwenesis_ym2612_buffer, *psg = j->psg;
+    const int16_t *fm = gwenesis_ym2612_buffer, *psg = gwenesis_sn76489_buffer;
     uint32_t step = (uint32_t)(((uint64_t)j->in_rate << 16) / PLUS_SAMPLE_RATE);
     int out = 0;
     uint32_t p = s_phase;
@@ -326,8 +327,8 @@ static int mix(const sound_job_t *j, int16_t *snd)
     return out;
 }
 
-/* The sound of the frame run_frame() finished last: the YM2612's samples from its record, mixed
-   with the PSG's. Runs on the other CPU core when the player has one for it (parallel_frame). */
+/* The sound of the frame run_frame() finished last: both chips' samples from their records,
+   mixed. Runs on the other CPU core when the player has one for it (parallel_frame). */
 static void md_post_frame(void)
 {
     if (!s_open || !__atomic_load_n(&s_job_pending, __ATOMIC_ACQUIRE)) {
@@ -336,9 +337,10 @@ static void md_post_frame(void)
     int64_t t0 = plus_time_us();
     const sound_job_t *j = &s_job[s_job_cur ^ 1];
     YM2612Synth(j->ym, gwenesis_ym2612_buffer);
+    gwenesis_SN76489_Synth(j->psg, gwenesis_sn76489_buffer);
     int k = s_snd_ready ^ 1;
     s_snd_frames[k] = mix(j, s_snd[k]);
-    s_ym_lost += (uint32_t)j->ym->lost;
+    s_lost += (uint32_t)(j->ym->lost + j->psg->lost);
     s_snd_ready = k;
     __atomic_store_n(&s_job_pending, false, __ATOMIC_RELEASE);
     s_post_us = (uint32_t)(plus_time_us() - t0);
@@ -360,6 +362,7 @@ static void md_run_frame(uint32_t pad, bool draw)
     ym2612_clock = 0;
     ym2612_index = 0;
     YM2612BeginFrame();
+    gwenesis_SN76489_BeginFrame();
     sn76489_clock = 0;
     sn76489_index = 0;
     scan_line = 0;
@@ -424,11 +427,11 @@ static void md_run_frame(uint32_t pad, bool draw)
     /* what post_frame() needs, in the job run_frame() does not fill next */
     sound_job_t *j = &s_job[s_job_cur];
     j->ym = YM2612EndFrame();
+    j->psg = gwenesis_SN76489_EndFrame();
     j->n = ym2612_index < sn76489_index ? ym2612_index : sn76489_index;
     if (j->n > YM_BUFFER_LEN) {
         j->n = YM_BUFFER_LEN;
     }
-    memcpy(j->psg, gwenesis_sn76489_buffer, (size_t)j->n * sizeof(j->psg[0]));
     j->in_rate = is_pal() ? IN_RATE_PAL : IN_RATE_NTSC;
     s_job_cur ^= 1;
     __atomic_store_n(&s_job_pending, true, __ATOMIC_RELEASE);
@@ -541,6 +544,7 @@ static void md_close(void)
     free(s_sram);
     s_sram = NULL;
     YM2612SetDeferred(0);
+    gwenesis_SN76489_SetDeferred(0);
     for (int i = 0; i < 2; i++) {
         free(s_snd[i]);
         s_snd[i] = NULL;
@@ -555,11 +559,11 @@ static int md_status(char *buf, size_t len)
     }
     return snprintf(buf, len,
                     "pal=%d h40=%d crc=%08X sram=%d sram_on=%d sram_written=%d frames=%u conv_us=%u m68k_us=%u "
-                    "z80_us=%u vdp_us=%u end_us=%u post_us=%u ym_lost=%u%s",
+                    "z80_us=%u vdp_us=%u end_us=%u post_us=%u lost=%u%s",
                     is_pal(), REG12_MODE_H40 ? 1 : 0, (unsigned)s_crc, s_sram_header ? 1 : 0, gwenesis_sram_on,
                     gwenesis_sram_written, (unsigned)s_frames, (unsigned)s_conv_us, (unsigned)s_m68k_us,
                     (unsigned)s_z80_us, (unsigned)s_vdp_us, (unsigned)s_end_us,
-                    (unsigned)s_post_us, (unsigned)s_ym_lost, s_save_failed ? " save=failed" : "");
+                    (unsigned)s_post_us, (unsigned)s_lost, s_save_failed ? " save=failed" : "");
 }
 
 const plus_core_t core_md = {
