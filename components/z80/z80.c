@@ -45,22 +45,31 @@ static const uint8_t cyc_ddfd[256] = {4, 4, 4, 4, 4, 4, 4, 4, 4, 15, 4, 4, 4, 4,
 // get bit "n" of number "val"
 #define GET_BIT(n, val) (((val) >> (n)) & 1)
 
+// Retro Plus: a file that includes this one can define Z80_READ_BYTE and Z80_WRITE_BYTE to
+// call its memory functions directly instead of through the struct's pointers.
+#ifndef Z80_READ_BYTE
+#define Z80_READ_BYTE(z, addr) ((z)->read_byte((z)->userdata, (addr)))
+#endif
+#ifndef Z80_WRITE_BYTE
+#define Z80_WRITE_BYTE(z, addr, val) ((z)->write_byte((z)->userdata, (addr), (val)))
+#endif
+
 static inline uint8_t rb(z80* const z, uint16_t addr) {
-  return z->read_byte(z->userdata, addr);
+  return Z80_READ_BYTE(z, addr);
 }
 
 static inline void wb(z80* const z, uint16_t addr, uint8_t val) {
-  z->write_byte(z->userdata, addr, val);
+  Z80_WRITE_BYTE(z, addr, val);
 }
 
 static inline uint16_t rw(z80* const z, uint16_t addr) {
-  return (z->read_byte(z->userdata, addr + 1) << 8) |
-         z->read_byte(z->userdata, addr);
+  return (Z80_READ_BYTE(z, (uint16_t)(addr + 1)) << 8) |
+         Z80_READ_BYTE(z, addr);
 }
 
 static inline void ww(z80* const z, uint16_t addr, uint16_t val) {
-  z->write_byte(z->userdata, addr, val & 0xFF);
-  z->write_byte(z->userdata, addr + 1, val >> 8);
+  Z80_WRITE_BYTE(z, addr, val & 0xFF);
+  Z80_WRITE_BYTE(z, (uint16_t)(addr + 1), val >> 8);
 }
 
 static inline void pushw(z80* const z, uint16_t val) {

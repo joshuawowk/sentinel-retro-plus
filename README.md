@@ -8,6 +8,7 @@ Tab5. It plays games for these systems from the SD card:
 | NES | `.nes` | `/retro/nes` | nofrendo (LGPL-2.0), retro-go's version |
 | Master System | `.sms` | `/retro/sms` | SMS Plus (GPL-2.0-or-later), retro-go's version |
 | Game Gear | `.gg` | `/retro/gg` | SMS Plus |
+| Genesis | `.md`, `.bin`, `.gen`, `.smd` | `/retro/md` | gwenesis (GPL-3.0-or-later) with Musashi 4 (MIT) and a YM2612 from MAME |
 
 Retro Plus is free software under the GNU General Public License, version 3 or later (see
 [LICENSING.md](LICENSING.md)). It is separate from Sentinel's Retro app, whose emulators are all
@@ -26,9 +27,11 @@ No games, BIOS files or other copyrighted game data are included. Play only game
   left. Several fingers at once work.
 - Master System: Start is the console's Pause button, Select its Reset button. Button 1 is B,
   button 2 is A.
+- Genesis: three buttons, A, B and C from left to right, on Z, X and C (or J, K and L) of the
+  keyboard and on three touch buttons; Enter is Start.
 
-See [docs/cores/nes.md](docs/cores/nes.md) and [docs/cores/sms.md](docs/cores/sms.md) for what each
-system supports.
+See [docs/cores/nes.md](docs/cores/nes.md), [docs/cores/sms.md](docs/cores/sms.md) and
+[docs/cores/md.md](docs/cores/md.md) for what each system supports.
 
 ## Building
 
@@ -52,6 +55,9 @@ programs, not commercial games.
 
 - nofrendo: Matthew Conte, Neil Stevens and others; retro-go changes by Alex Duchesne (ducalex).
 - SMS Plus: Charles MacDonald; SMS Plus GX changes by Eke-Eke; retro-go changes by Alex Duchesne.
+- gwenesis: bzhxx; retro-go changes by Alex Duchesne.
+- Musashi: Karl Stenerud (MIT).
+- YM2612: Jarek Burczynski and Tatsuyuki Satoh, from MAME.
 - z80: Nicolas Allemand (MIT).
 - Board support and app core: sentinel-components (MIT).
 - 8x8 font: Daniel Hepper (public domain).

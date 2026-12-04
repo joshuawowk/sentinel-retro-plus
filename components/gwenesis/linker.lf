@@ -1,0 +1,9 @@
+# Retro Plus: the video chip and the bus run for every line and nearly every memory access; kept
+# in internal RAM, they do not compete with the 68000 core and the game's ROM for the flash and
+# PSRAM cache.
+[mapping:gwenesis]
+archive: libgwenesis.a
+entries:
+    gwenesis_vdp_gfx (noflash)
+    gwenesis_vdp_mem (noflash)
+    gwenesis_bus (noflash)

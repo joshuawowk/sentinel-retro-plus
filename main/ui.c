@@ -377,6 +377,8 @@ static void about_screen(void)
         "  as changed for retro-go by Alex Duchesne.",
         "Master System, Game Gear: SMS Plus by Charles MacDonald,",
         "  SMS Plus GX changes by Eke-Eke (GPL 2 or later), retro-go.",
+        "Genesis: gwenesis by bzhxx (GPL 3 or later); 68000: Musashi by",
+        "  Karl Stenerud (MIT); YM2612: from MAME (GPL 2 or later).",
         "Z80: z80 by Nicolas Allemand (MIT).",
         "Board support and app core: sentinel-components (MIT).",
         "Font: font8x8 by Daniel Hepper (public domain).",
@@ -386,7 +388,7 @@ static void about_screen(void)
     int y = 110;
     for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
         draw_text(&s_c, 60, y, 2, i < 3 ? C_WHITE : C_GREY, lines[i]);
-        y += 34;
+        y += 30;
     }
     char ver[64];
     snprintf(ver, sizeof(ver), "Version %s", esp_app_get_description()->version);
@@ -470,8 +472,8 @@ void ui_run(void)
     for (;;) {
         g_app.state = "menu";
         if (!g_app.sd) {
-            ui_message("Retro Plus", "No SD card. Put in a card with your games in /retro/nes, /retro/sms "
-                                     "and /retro/gg, then restart.");
+            ui_message("Retro Plus", "No SD card. Put in a card with your games in /retro/nes, /retro/sms, "
+                                     "/retro/gg and /retro/md, then restart.");
             continue;
         }
         char path[APP_PATH_MAX];

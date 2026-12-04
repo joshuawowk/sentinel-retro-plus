@@ -6,4 +6,4 @@
  */
 #include "plus_core.h"
 
-const plus_core_t *const plus_cores[] = {&core_nes, &core_sms, &core_gg, NULL};
+const plus_core_t *const plus_cores[] = {&core_nes, &core_sms, &core_gg, &core_md, NULL};

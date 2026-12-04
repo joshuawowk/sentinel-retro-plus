@@ -50,7 +50,7 @@ typedef int32_t int32;
 #include "system.h"
 #include "tms.h"
 #include "vdp.h"
-#include "sound/sn76489.h"
+#include "sn76489.h"         /* Retro Plus: components/plus_psg */
 #include "sound/sound.h"
 
 #endif /* _SHARED_H_ */

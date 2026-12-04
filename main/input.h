@@ -39,6 +39,8 @@ void input_game_end(void);
 /* The buttons held now (PAD_* bits); *menu is set once when the menu is asked for. */
 uint32_t input_game_poll(bool *menu);
 /* Draw the on-screen controls around the picture (logical pic: x, y, w, h). */
+/* Face buttons the next controls drawn have: 2 (B, A) or 3 (Genesis A, B, C). */
+void input_set_buttons(int buttons);
 void input_draw_controls(uint16_t *canvas, const int pic[4]);
 
 /* Tests: hold buttons for ms; inject a menu event; touch a logical point for ms. */

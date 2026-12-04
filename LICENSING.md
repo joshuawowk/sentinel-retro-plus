@@ -11,6 +11,10 @@ and whoever gives a copy of the app to others must offer them its source code to
 | The player (menus, picture, sound, controls) and the core glue | `main/`, `components/plus_util/`, `tools/`, `tests/` | GPL-2.0-or-later (Copyright (C) 2026 Joshua Wowk) |
 | nofrendo (NES), retro-go's version | `components/nofrendo/` | LGPL-2.0 (`COPYING`, `CREDITS`), which section 3 makes compatible with the GPL; see `PROVENANCE.md` |
 | SMS Plus (Master System, Game Gear), retro-go's version | `components/smsplus/` | GPL-2.0-or-later (`COPYING`, `CREDITS`); see `PROVENANCE.md` for the parts replaced |
+| gwenesis (Genesis) by bzhxx, retro-go's snapshot | `components/gwenesis/` | GPL-3.0-or-later in its file headers; the `LICENSE` file with it is the AGPL-3.0, also compatible. See `PROVENANCE.md` for the parts replaced |
+| Musashi 4 (68000 CPU) by Karl Stenerud, with our glue | `components/musashi/` | MIT (`LICENSE`); the glue files GPL-2.0-or-later. See `PROVENANCE.md` |
+| YM2612 sound chip, a C port of MAME 0.226's `fm2612.cpp` by Jarek Burczynski and Tatsuyuki Satoh | `components/fm2612/` | GPL-2.0-or-later; see `PROVENANCE.md` |
+| SN76489 sound chip, written for Retro Plus | `components/plus_psg/` | GPL-2.0-or-later (Copyright (C) 2026 Joshua Wowk) |
 | z80 by Nicolas Allemand | `components/z80/` | MIT (`LICENSE`) |
 | Tab5 board support and Sentinel app core, from sentinel-components | `components/tab5_board/`, `components/sapp_core/` | MIT (`components/LICENSE-sentinel-components.txt`) |
 | font8x8 by Daniel Hepper | `main/font8x8_basic.h` | Public domain |
@@ -24,15 +28,20 @@ version can reuse it.
 
 ## Why some upstream files are not here
 
-retro-go's copy of SMS Plus carries parts that are not under a free license; this repository does
-not include them:
+retro-go's copies of SMS Plus and gwenesis carry parts that are not under a free license; this
+repository does not include them:
 
-- The Z80 CPU (`cpu/z80.c` and its headers): MAME code under a non-commercial license. Replaced by
-  an adapter to the MIT z80 core.
-- The SN76489 sound chip (`sound/sn76489.c`): no clear license. Replaced by new code written from the
-  chip's public documentation.
-- The YM2413 FM sound files: disabled in retro-go and left out.
-- An embedded ColecoVision BIOS: copyrighted firmware. Left out; ColecoVision is not supported.
+- SMS Plus's Z80 CPU (`cpu/z80.c` and its headers): MAME code under a non-commercial license.
+  Replaced by an adapter to the MIT z80 core.
+- SMS Plus's and gwenesis's SN76489 sound chip: Maxim's code, with no clear license. Replaced by new
+  code written from the chip's public documentation (`components/plus_psg`).
+- SMS Plus's YM2413 FM sound files: disabled in retro-go and left out.
+- An embedded ColecoVision BIOS in SMS Plus: copyrighted firmware. Left out; ColecoVision is not
+  supported.
+- gwenesis's 68000 CPU (derived from Musashi 3.3) and Z80 CPU (Marat Fayzullin's): both under
+  licenses that forbid commercial use. Replaced by Musashi 4 (MIT) and the MIT z80 core.
+- gwenesis's YM2612 sound chip: copyright lines but no license. Replaced by a port of MAME 0.226's
+  YM2612, which MAME publishes under GPL-2.0-or-later.
 
 No games, BIOS files or other copyrighted game data are included or downloaded.
 

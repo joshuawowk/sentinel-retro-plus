@@ -7,7 +7,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 
-gcc -std=gnu11 -O2 -Wall -Wextra -I"$ROOT/components/smsplus/sound" \
-    "$ROOT/tests/host/test_psg.c" "$ROOT/components/smsplus/sound/sn76489.c" \
+gcc -std=gnu11 -O2 -Wall -Wextra -I"$ROOT/components/plus_psg" \
+    "$ROOT/tests/host/test_psg.c" "$ROOT/components/plus_psg/sn76489.c" \
     -lm -o "$OUT/test_psg"
 "$OUT/test_psg"

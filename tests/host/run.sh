@@ -4,13 +4,14 @@
 # Copyright (C) 2026 Joshua Wowk
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-#   tests/host/run.sh [test ...]       tests: nes sms z80shim psg (default: all four)
+#   tests/host/run.sh [test ...]   tests: nes sms md m68k z80shim psg fm2612 (default: all seven)
 #
-# nes and sms are functions below that build their own binary, plain and again under
+# nes, sms, md and m68k are functions below that build their own binary, plain and again under
 # -fsanitize=address,undefined, and run both. Third-party code (components/nofrendo, smsplus apart
-# from its Z80 adapter and PSG) is compiled without -Werror; main/*.c, tests/host/*.c and those two
-# smsplus files are compiled with -Wall -Wextra -Werror. z80shim and psg run the stand-alone scripts next to this one
-# (z80shim.test.sh takes about a minute with the ZEXDOC exerciser).
+# from its Z80 adapter, gwenesis, Musashi) is compiled without -Werror; main/*.c, tests/host/*.c
+# and the code written for Retro Plus (the Z80 adapter, plus_psg, fm2612's port, the Musashi glue)
+# are compiled with -Wall -Wextra -Werror. z80shim, psg and fm2612 run the stand-alone scripts next
+# to this one (z80shim.test.sh takes about a minute with the ZEXDOC exerciser).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -20,7 +21,8 @@ mkdir -p "$BUILD"
 JOBS=$(nproc 2>/dev/null || echo 2)
 
 STRICT="-Wall -Wextra -Werror"
-LOOSE="-w"      # third-party code may warn
+# third-party code may warn; GCC 14 makes these three errors by default, older ones warn
+LOOSE="-w -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration"
 
 # compile_all FLAVOUR EXTRA_FLAGS... : objects for the files in $STRICT_SRC and $LOOSE_SRC go to
 # $BUILD/FLAVOUR/, one per source, built in parallel
@@ -80,15 +82,15 @@ test_nes() {
 
 test_sms() {
     INCLUDES=(-I"$ROOT/main" -I"$ROOT/components/smsplus" -I"$ROOT/components/smsplus/cpu"
-              -I"$ROOT/components/smsplus/sound" -I"$ROOT/components/plus_util")
-    STRICT_SRC=("$ROOT/main/core_sms.c" "$ROOT/tests/host/test_sms.c")
+              -I"$ROOT/components/smsplus/sound" -I"$ROOT/components/plus_psg" -I"$ROOT/components/plus_util")
+    STRICT_SRC=("$ROOT/main/core_sms.c" "$ROOT/tests/host/test_sms.c" "$ROOT/components/plus_psg/sn76489.c")
     LOOSE_SRC=("$ROOT/components/plus_util/plus_util.c")
     # components/z80/z80.c is not listed: smsplus/cpu/z80.c includes it. The Z80 adapter and the
     # PSG are ours (strict); the rest of smsplus is retro-go's (loose).
     local f
     for f in "$ROOT"/components/smsplus/*.c "$ROOT"/components/smsplus/cpu/*.c "$ROOT"/components/smsplus/sound/*.c; do
         case "$f" in
-            */smsplus/cpu/z80.c|*/smsplus/sound/sn76489.c) STRICT_SRC+=("$f") ;;
+            */smsplus/cpu/z80.c) STRICT_SRC+=("$f") ;;
             *) LOOSE_SRC+=("$f") ;;
         esac
     done
@@ -113,6 +115,52 @@ test_sms() {
     return $rc
 }
 
+test_md() {
+    local G="$ROOT/components/gwenesis"
+    INCLUDES=(-I"$ROOT/main" -I"$G" -I"$G/src/bus" -I"$G/src/io" -I"$G/src/savestate" -I"$G/src/sound"
+              -I"$G/src/vdp" -I"$ROOT/components/musashi" -I"$ROOT/components/fm2612"
+              -I"$ROOT/components/plus_psg" -I"$ROOT/components/plus_util")
+    STRICT_SRC=("$ROOT/main/core_md.c" "$ROOT/tests/host/test_md.c" "$ROOT/components/fm2612/fm2612.c"
+                "$ROOT/components/plus_psg/sn76489.c" "$ROOT/components/musashi/gwenesis_m68k.c")
+    # components/z80/z80.c is not listed: gwenesis's src/sound/z80inst.c includes it
+    LOOSE_SRC=("$G"/src/*/*.c "$ROOT/components/musashi/m68kcpu.c" "$ROOT/components/musashi/m68kops.c"
+               "$ROOT/components/plus_util/plus_util.c")
+    local flavour rc=0
+    local flags=()
+    for flavour in plain asan; do
+        LOOSE_EXTRA=
+        flags=(-DRETRO_GO=1)
+        [ "$flavour" = asan ] && flags+=(-fsanitize=address,undefined -fno-omit-frame-pointer)
+        rm -rf "$BUILD/md-$flavour"
+        compile_all "md-$flavour" "${flags[@]}" || return 1
+        link_objs "md-$flavour" "$BUILD/test_md-$flavour" "${flags[@]}" || return 1
+        echo "== md ($flavour)"
+        "$BUILD/test_md-$flavour" "$ROOT" "$BUILD/md-$flavour-data" || rc=1
+    done
+    return $rc
+}
+
+test_m68k() {
+    # Musashi itself (third party) is compiled without -Werror; its gwenesis glue and the test are
+    # strict. The cores' generated sources are large: -O2 as for the other tests.
+    INCLUDES=(-I"$ROOT/components/musashi" -I"$ROOT/components/gwenesis/src/savestate")
+    STRICT_SRC=("$ROOT/components/musashi/gwenesis_m68k.c" "$ROOT/tests/host/test_m68k.c")
+    LOOSE_SRC=("$ROOT/components/musashi/m68kcpu.c" "$ROOT/components/musashi/m68kops.c")
+    local flavour rc=0
+    local flags=()
+    for flavour in plain asan; do
+        LOOSE_EXTRA=
+        flags=()
+        [ "$flavour" = asan ] && flags=(-fsanitize=address,undefined -fno-omit-frame-pointer)
+        rm -rf "$BUILD/m68k-$flavour"
+        compile_all "m68k-$flavour" "${flags[@]}" || return 1
+        link_objs "m68k-$flavour" "$BUILD/test_m68k-$flavour" "${flags[@]}" || return 1
+        echo "== m68k ($flavour)"
+        "$BUILD/test_m68k-$flavour" || rc=1
+    done
+    return $rc
+}
+
 test_z80shim() {
     echo "== z80shim"
     sh "$ROOT/tests/host/z80shim.test.sh"
@@ -123,8 +171,13 @@ test_psg() {
     sh "$ROOT/tests/host/psg.test.sh"
 }
 
+test_fm2612() {
+    echo "== fm2612"
+    sh "$ROOT/tests/host/fm2612.test.sh"
+}
+
 TESTS=("$@")
-[ ${#TESTS[@]} -gt 0 ] || TESTS=(nes sms z80shim psg)
+[ ${#TESTS[@]} -gt 0 ] || TESTS=(nes sms md m68k z80shim psg fm2612)
 status=0
 for t in "${TESTS[@]}"; do
     case "$t" in
@@ -132,6 +185,9 @@ for t in "${TESTS[@]}"; do
         sms) mkdir -p "$BUILD/sms-plain-data" "$BUILD/sms-asan-data"; test_sms || status=1 ;;
         z80shim) test_z80shim || status=1 ;;
         psg) test_psg || status=1 ;;
+        md) mkdir -p "$BUILD/md-plain-data" "$BUILD/md-asan-data"; test_md || status=1 ;;
+        m68k) test_m68k || status=1 ;;
+        fm2612) test_fm2612 || status=1 ;;
         *) echo "unknown test: $t" >&2; status=2 ;;
     esac
 done
