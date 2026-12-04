@@ -1519,6 +1519,15 @@ static inline void chan_calc(ym2612_state *F2612, fm2612_FM_OPN *OPN, fm2612_FM_
 }
 
 
+/* Retro Plus: a channel whose four operators are all off, with nothing left in its feedback and
+   delay memories, outputs nothing and changes no state but its phases, which the next key-on
+   resets: the sample loop skips it. The output is the same, bit for bit. */
+static inline int chan_idle(const fm2612_FM_CH *CH)
+{
+	return (CH->SLOT[SLOT1].state | CH->SLOT[SLOT2].state | CH->SLOT[SLOT3].state | CH->SLOT[SLOT4].state) == EG_OFF
+		&& !CH->op1_out[0] && !CH->op1_out[1] && !CH->mem_value;
+}
+
 /* CSM Key Controll */
 static inline void CSMKeyControll(fm2612_FM_OPN *OPN, fm2612_FM_CH *CH)
 {
@@ -1989,23 +1998,23 @@ static void ym2612_update_one(int16_t *buffer, int length)
 		out_fm[4] = 0;
 		out_fm[5] = 0;
 
+		/* Retro Plus: channels with nothing to do are skipped (chan_idle) */
+		int busy[6];
+		for (int c = 0; c < 6; c++)
+			busy[c] = !chan_idle(cch[c]);
+
 		/* update SSG-EG output */
-		update_ssg_eg_channel(&cch[0]->SLOT[SLOT1]);
-		update_ssg_eg_channel(&cch[1]->SLOT[SLOT1]);
-		update_ssg_eg_channel(&cch[2]->SLOT[SLOT1]);
-		update_ssg_eg_channel(&cch[3]->SLOT[SLOT1]);
-		update_ssg_eg_channel(&cch[4]->SLOT[SLOT1]);
-		update_ssg_eg_channel(&cch[5]->SLOT[SLOT1]);
+		for (int c = 0; c < 6; c++)
+			if (busy[c])
+				update_ssg_eg_channel(&cch[c]->SLOT[SLOT1]);
 
 		/* calculate FM */
-		chan_calc(F2612, OPN, cch[0]);
-		chan_calc(F2612, OPN, cch[1]);
-		chan_calc(F2612, OPN, cch[2]);
-		chan_calc(F2612, OPN, cch[3]);
-		chan_calc(F2612, OPN, cch[4]);
+		for (int c = 0; c < 5; c++)
+			if (busy[c])
+				chan_calc(F2612, OPN, cch[c]);
 		if( F2612->dacen )
 			*cch[5]->connect4 += F2612->dacout * 32;
-		else
+		else if (busy[5])
 			chan_calc(F2612, OPN, cch[5]);
 
 		/* advance LFO */
@@ -2017,12 +2026,9 @@ static void ym2612_update_one(int16_t *buffer, int length)
 			OPN->eg_timer = 0;
 			OPN->eg_cnt++;
 
-			advance_eg_channel(OPN, &cch[0]->SLOT[SLOT1]);
-			advance_eg_channel(OPN, &cch[1]->SLOT[SLOT1]);
-			advance_eg_channel(OPN, &cch[2]->SLOT[SLOT1]);
-			advance_eg_channel(OPN, &cch[3]->SLOT[SLOT1]);
-			advance_eg_channel(OPN, &cch[4]->SLOT[SLOT1]);
-			advance_eg_channel(OPN, &cch[5]->SLOT[SLOT1]);
+			for (int c = 0; c < 6; c++)
+				if (busy[c])
+					advance_eg_channel(OPN, &cch[c]->SLOT[SLOT1]);
 		}
 
 		if (out_fm[0] > 8191) out_fm[0] = 8191;

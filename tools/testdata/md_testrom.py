@@ -94,6 +94,8 @@
 #              (no other code touches it)
 #   The frame interrupt reads the pad and writes the scroll, colours, reg 7 and sprite tiles
 #   during vertical blanking, so what the pad did in frame n shows in the picture of frame n + 1.
+#   Between interrupts the 68000 counts in a busy loop (the long at $FF000E), as most games keep it
+#   busy, so that it costs the emulator what a game would.
 #
 #   Sound: PSG tone channel 0, period 254 (about 440 Hz), full volume, the other channels muted.
 #   The Z80 program sets the YM2612's channel 1 to algorithm 7 with only operator 4 audible (total
@@ -522,6 +524,7 @@ TMSS = 0xA14000
 SRAM_CTRL, COUNTER = 0xA130F1, 0x200001
 RAM = 0xFF0000
 V_PAD, V_PREV, V_HS, V_VS, V_FLAG, V_ZLAST, V_ALIVE = (RAM + 2 * i for i in range(7))
+V_IDLE = RAM + 14                       # long: the main loop's count
 NUM_VARS = 7
 
 VDP_REGS = [
@@ -643,8 +646,9 @@ def program(battery, pal_alt):
         a.label('ntsc')
         a.move('w', D1, ('ind', 1))
         a.move_sr(0x2000)
+        # a busy main loop, as most games have, rather than STOP: the 68000 runs every cycle
         a.label('idle')
-        a.stop(0x2000)
+        a.addq('l', 1, ('abs', V_IDLE))
         a.bra('idle')
 
         a.label('hang')
