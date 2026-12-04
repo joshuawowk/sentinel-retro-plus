@@ -9,13 +9,14 @@ the SN76489 is Retro Plus's own. Glue: `main/core_md.c`. Where each part comes f
 
 ## Games
 
-- `.md`, `.bin` and `.gen` files in `/sdcard/retro/md`, up to 4 MB. Files in the interleaved
-  `.smd` layout are turned back into a plain ROM when they load.
+- `.md`, `.bin`, `.gen` and `.smd` files in `/sdcard/retro/md`, up to 4 MB. Files in the
+  interleaved `.smd` layout (with its 512-byte header) are made plain when they load, whatever
+  their extension.
 - NTSC and PAL: the console reports the region the cartridge header lists first in the order
   USA, Europe, Japan. A game that switches to the 240-line PAL picture runs at 50 Hz, as gwenesis
   does it; a European game that stays in 224 lines runs at 60 Hz.
-- Not supported: Sega CD and 32X games, the six-button controller, a second controller, the
-  interlaced picture (two-player Sonic 2 and a few others: the screen stays blank), cartridges
+- Not supported: games for the CD and 32X add-ons, the six-button controller, a second
+  controller, the interlaced picture (some two-player modes: the screen stays blank), cartridges
   with extra chips (the SVP, mappers past 4 MB, EEPROM saves), save states.
 - Shadow and highlight are not drawn: games that use them show those parts at normal brightness.
 
@@ -50,4 +51,14 @@ RAM's span from its first address to its last.
 
 ## Speed on the Tab5
 
-Measured with the test program (`tools/testdata/md_testrom.py`), 2026-12-04: SPEED_PLACEHOLDER
+Measured with the test program (`tools/testdata/md_testrom.py`), whose 68000 and Z80 never
+stop, as in most games, 2026-12-04 on the Tab5's 360 MHz ESP32-P4:
+
+- Main CPU core: about 14 ms of the 16.7 ms frame (68000 4.8 ms, Z80 3.7 ms, drawing the
+  picture's lines 5.3 ms).
+- Other core, while the next frame is emulated: the sound chips' samples (about 2.7 ms) and the
+  picture's colours (3.4 ms), then the scaling by the pixel-processing accelerator.
+- Full speed, with every frame shown.
+
+A game that needs more than the frame time skips a picture now and then (never two in a row)
+and keeps full speed and sound. The sound is one frame (16.7 ms) behind the picture it belongs to.

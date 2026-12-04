@@ -8,7 +8,7 @@ Tab5. It plays games for these systems from the SD card:
 | NES | `.nes` | `/retro/nes` | nofrendo (LGPL-2.0), retro-go's version |
 | Master System | `.sms` | `/retro/sms` | SMS Plus (GPL-2.0-or-later), retro-go's version |
 | Game Gear | `.gg` | `/retro/gg` | SMS Plus |
-| Genesis | `.md`, `.bin`, `.gen` | `/retro/md` | gwenesis (GPL-3.0-or-later) with Musashi 4 (MIT) and a YM2612 from MAME |
+| Genesis | `.md`, `.bin`, `.gen`, `.smd` | `/retro/md` | gwenesis (GPL-3.0-or-later) with Musashi 4 (MIT) and a YM2612 from MAME |
 
 Retro Plus is free software under the GNU General Public License, version 3 or later (see
 [LICENSING.md](LICENSING.md)). It is separate from Sentinel's Retro app, whose emulators are all

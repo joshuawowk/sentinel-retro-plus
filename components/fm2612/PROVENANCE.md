@@ -28,6 +28,13 @@ statement, behind the same interface (`ym2612.h`). No code from gwenesis's file 
 - No left shifts of negative values; per-sample helpers inline; reset also turns the LFO off.
 - gwenesis interface added: `ym2612_run`, `YM2612Write`/`YM2612Read` with master-clock sync,
   `gwenesis_ym2612_save_state`/`load_state`.
+- Channels with all four operators off and empty feedback and delay memories are skipped in the
+  sample loop; the output is the same, bit for bit.
+- Deferred mode (`YM2612SetDeferred`, `YM2612BeginFrame`, `YM2612EndFrame`, `YM2612Synth`): a
+  second copy of the chip keeps the timers and status flags running during the frame while the
+  writes are recorded with their sample; the frame's samples are made from the record later, on
+  the Tab5's other CPU core. Samples and status flags are the same as in the direct mode, bit for
+  bit (checked over 600 frames of random writes, timers and CSM included).
 
 ## Written for Retro Plus (GPL-2.0-or-later, Copyright (C) 2026 Joshua Wowk)
 

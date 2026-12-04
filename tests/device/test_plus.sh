@@ -44,11 +44,17 @@ pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; R=1; }
 skip() { echo "SKIP $1"; }
 field() { echo "$1" | tr " " "\n" | sed -n "s/^$2=//p" | head -1; }
-status() { $C cmd plus status 2>&1 | tail -1; }
-perf() { $C cmd plus perf 2>&1 | tail -1; }
+ask() { # one console reply; asked again once if the console did not answer
+    local o; o=$($C cmd plus "$1" 2>&1 | tail -1)
+    case "$o" in err:*) sleep 0.5; o=$($C cmd plus "$1" 2>&1 | tail -1) ;; esac
+    echo "$o"
+}
+status() { ask status; }
+perf() { ask perf; }
 pic() { $C cmd plus pic 2>&1 | tail -1 | sed -n "s/.*pic=//p"; }
 shot() { $C shot "$OUT/$1.png" >/dev/null 2>&1 || echo "INFO screenshot $1 failed"; }
-gt() { awk -v a="$1" -v b="$2" "BEGIN{exit !(a>b)}"; }
+gt() { [ -n "$1" ] && [ -n "$2" ] && awk -v a="$1" -v b="$2" "BEGIN{exit !(a+0>b+0)}"; }
+pct() { awk -v f="$(field "$1" frames)" -v p="$2" "BEGIN{print int(f*p/100)}"; }   # perf line, percent of its frames
 wait_for() { # field, wanted value, seconds
     for _ in $(seq 1 $(( $3 * 4 ))); do [ "$(field "$(status)" "$1")" = "$2" ] && return 0; sleep 0.25; done
     return 1
@@ -97,7 +103,7 @@ FPS=$(field "$S" fps); EU=$(field "$P" emu_us)
 gt "$FPS" 59 && pass "NES at full speed ($FPS fps)" || fail "NES at full speed ($FPS fps)"
 gt 14000 "$EU" && pass "a NES frame emulated in under 14 ms of 16.6 (emu_us=$EU)" || fail "NES frame time (emu_us=$EU)"
 [ "$(field "$P" video_failed)" = 0 ] && pass "every picture through the accelerator" || fail "pictures failed ($P)"
-gt "$(field "$P" shown)" "$(( $(field "$P" frames) * 9 / 10 ))" && pass "NES shows its frames" \
+gt "$(field "$P" shown)" "$(pct "$P" 90)" && pass "NES shows its frames" \
     || fail "NES shows its frames ($P)"
 [ "$(field "$P" scale)" = 3.1875 ] && pass "picture scaled 3 3/16 to fill the height" || fail "picture scale ($P)"
 gt "$(field "$P" audio_us)" 0 && pass "sound written to the speaker (paces the game)" || fail "sound written ($P)"
@@ -176,7 +182,7 @@ for t in sms gg; do
     gt "$FPS" 59 && pass "$t at full speed ($FPS fps)" || fail "$t at full speed ($FPS fps)"
     gt 14000 "$EU" && pass "$t frame emulated in under 14 ms of 16.7 (emu_us=$EU)" || fail "$t frame time (emu_us=$EU)"
     [ "$(field "$P" video_failed)" = 0 ] && pass "$t pictures through the accelerator" || fail "$t pictures ($P)"
-    gt "$(field "$P" shown)" "$(( $(field "$P" frames) * 9 / 10 ))" && pass "$t shows its frames" \
+    gt "$(field "$P" shown)" "$(pct "$P" 90)" && pass "$t shows its frames" \
         || fail "$t shows its frames ($P)"
     shot 20-$t
     Q0=$(pic); key $K_X down; sleep 0.4; Q1=$(pic); key $K_X up; sleep 0.4; Q2=$(pic)
@@ -227,7 +233,7 @@ if wait_for state playing 10; then
     # The test game keeps the 68000 and the Z80 busy, as games do: about 14 ms of the 16.7 on the
     # main core (2026-12-04); the sound and the colour conversion run on the other core
     gt 16000 "$EU" && pass "a Genesis frame emulated in under 16 ms (emu_us=$EU)" || fail "Genesis frame time ($P)"
-    gt "$(field "$P" shown)" "$(( $(field "$P" frames) * 85 / 100 ))" && pass "Genesis shows nearly every frame" \
+    gt "$(field "$P" shown)" "$(pct "$P" 85)" && pass "Genesis shows nearly every frame" \
         || fail "Genesis shows nearly every frame ($P)"
     gt "$(field "$P" audio_us)" 0 && pass "Genesis sound written to the speaker" || fail "Genesis sound ($P)"
     [ "$(field "$S" lost)" = 0 ] && pass "no sound chip write dropped" || fail "sound chip writes dropped ($S)"

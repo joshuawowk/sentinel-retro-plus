@@ -34,17 +34,25 @@ register, bus request and reset).
   - the pad button names start with `GW_`, so they don't clash with the player's;
   - the PSG's sample rate is the master clock / 1009 (53214 Hz), the rate the bus really takes
     samples at, instead of 888 x 60 (53280 Hz, which played the PSG 0.1% flat).
-- `src/sound/z80inst.c`: runs superzazu/z80 instead of Marat Fayzullin's core. The INT input is a
-  level that the core samples before every instruction; the Z80's clock inside an instruction is
-  taken from the core's cycle count, so the sound chips catch up to the right time when the Z80
-  writes them.
+- `src/sound/z80inst.c`: runs superzazu/z80 instead of Marat Fayzullin's core, calling this
+  file's memory functions directly (compiled at -O2, a third smaller). The INT input is a level
+  that the core samples before every instruction; the Z80's clock inside an instruction is taken
+  from the core's cycle count, so the sound chips catch up to the right time when the Z80 writes
+  them.
 - `src/sound/gwenesis_sn76489.h`, `src/sound/gwenesis_sn76489.c`: new, ours (GPL-2.0-or-later):
   the gwenesis PSG interface (one mono sample per 1009 master clocks into
-  `gwenesis_sn76489_buffer`) on top of `components/plus_psg`.
+  `gwenesis_sn76489_buffer`) on top of `components/plus_psg`, with a deferred mode like the
+  YM2612's (writes recorded during the frame, samples made afterwards on the other CPU core).
+- `src/vdp/gwenesis_vdp_gfx.c`: a line of a blanked display (register 1 bit 6 clear, or register
+  0 bit 0 set), or of the interlaced mode it does not draw, is the backdrop colour instead of
+  being left as it was.
+- `linker.lf` (new): the video chip (`gwenesis_vdp_gfx`, `gwenesis_vdp_mem`) and the bus
+  (`gwenesis_bus`) run from internal RAM.
 
 The frame loop, the save RAM file and the conversion of the VDP's colour indexes to RGB565 are in
 `main/core_md.c`. Save states are not used in Retro Plus; the player answers gwenesis's save-state
-calls with empty functions.
+calls with empty functions. `main/core_md.c` also loads `.smd` files (interleaved, with a 512-byte
+header) by making them plain before anything reads them.
 
 ## Tests
 

@@ -1,6 +1,6 @@
 /*
- * Retro Plus: a free add-on for Sentinel on the M5Stack Tab5 that plays NES, Master System and Game
- * Gear games from the SD card.
+ * Retro Plus: a free add-on for Sentinel on the M5Stack Tab5 that plays NES, Master System, Game
+ * Gear and Genesis games from the SD card.
  *
  * Copyright (C) 2026 Joshua Wowk
  * SPDX-License-Identifier: GPL-2.0-or-later

@@ -646,7 +646,7 @@ static void test_refusals(void)
     write_file("nosega.md", big, sizeof big);
     err[0] = 0;
     ok = open_rom("nosega.md", NULL, err, sizeof err);
-    report(!ok && strstr(err, "no SEGA header"), "a file without SEGA at $100 is refused", "ok=%d '%s'", ok, err);
+    report(!ok && strstr(err, "no cartridge header"), "a file without the header at $100 is refused", "ok=%d '%s'", ok, err);
 
     char p[1024];
     path(p, sizeof p, "huge.md");

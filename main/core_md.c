@@ -215,7 +215,7 @@ static bool md_open(const char *path, const char *save_path, char *err, size_t e
 
     /* A Genesis cartridge says SEGA at $100 */
     if (memcmp(s_rom + 0x100, "SEGA", 4) != 0 && memcmp(s_rom + 0x101, "SEGA", 4) != 0) {
-        snprintf(err, errlen, "Not a Genesis game (no SEGA header)");
+        snprintf(err, errlen, "Not a Genesis game (no cartridge header)");
         md_close();
         return false;
     }

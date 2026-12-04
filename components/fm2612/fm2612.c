@@ -165,6 +165,11 @@
 **  - Reset also turns the LFO off and clears the register mirror.
 **  - The gwenesis interface is at the end of the file: ym2612_run(), YM2612Write/Read with
 **    master-clock sync, and save states through gwenesis's savestate API.
+**  - The sample loop skips a channel whose four operators are off and whose feedback and
+**    delay memories are empty (chan_idle): same output, less work.
+**  - A deferred mode (YM2612SetDeferred): during a frame a second copy of the chip keeps only
+**    the timers and status flags running while the writes are recorded; YM2612Synth() makes
+**    the frame's samples from the record afterwards, possibly on another CPU core.
 */
 
 #include <stdint.h>
