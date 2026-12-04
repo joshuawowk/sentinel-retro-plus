@@ -21,7 +21,8 @@ mkdir -p "$BUILD"
 JOBS=$(nproc 2>/dev/null || echo 2)
 
 STRICT="-Wall -Wextra -Werror"
-LOOSE="-w"      # third-party code may warn
+# third-party code may warn; GCC 14 makes these three errors by default, older ones warn
+LOOSE="-w -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration"
 
 # compile_all FLAVOUR EXTRA_FLAGS... : objects for the files in $STRICT_SRC and $LOOSE_SRC go to
 # $BUILD/FLAVOUR/, one per source, built in parallel
