@@ -18,9 +18,10 @@ __license__ = "GPLv3"
 */
 /*
 Retro Plus, 2026-12: the Z80 CPU is superzazu/z80 (MIT, components/z80) instead of Marat
-Fayzullin's Z80 core, whose license forbids commercial use. That core is compiled into this file,
-unmodified, with its public functions renamed so they don't clash with the Master System core's
-copy. Changes in this file are marked "Retro Plus". See ../../PROVENANCE.md.
+Fayzullin's Z80 core, whose license forbids commercial use. That core is compiled into this file
+with its public functions renamed so they don't clash with the Master System core's copy, and its
+memory accesses calling RdZ80 and WrZ80 directly. Changes in this file are marked "Retro Plus".
+See ../../PROVENANCE.md.
 */
 /* Retro Plus: superzazu/z80, renamed */
 #define z80_init gz80_init
@@ -28,6 +29,12 @@ copy. Changes in this file are marked "Retro Plus". See ../../PROVENANCE.md.
 #define z80_debug_output gz80_debug_output
 #define z80_gen_nmi gz80_gen_nmi
 #define z80_gen_int gz80_gen_int
+/* Retro Plus: memory accesses straight to this file's functions, not through the struct */
+#include <stdint.h>
+static uint8_t RdZ80(uint16_t Addr);
+static void WrZ80(uint16_t Addr, uint8_t Value);
+#define Z80_READ_BYTE(z, addr) RdZ80(addr)
+#define Z80_WRITE_BYTE(z, addr, val) WrZ80((addr), (val))
 #include "../../../z80/z80.c"
 #undef z80_init
 #undef z80_step

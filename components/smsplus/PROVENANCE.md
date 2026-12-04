@@ -21,7 +21,8 @@ not needed:
 
 - `cpu/z80.c`, `cpu/z80.h`: the interface SMS Plus expects from its Z80, in front of the MIT
   `z80` core by Nicolas Allemand (`components/z80`, from https://github.com/superzazu/z80 commit
-  `d64fe10`, unmodified). It passes zexdoc (67 of 67) in `tests/host/z80shim.test.sh`.
+  `d64fe10`; the one change, marked "Retro Plus", lets a file that includes it name its own
+  memory functions). It passes zexdoc (67 of 67) in `tests/host/z80shim.test.sh`.
 - The SN76489 that replaces Maxim's: written from the chip's public documentation (the SMS Power
   technical notes), with the Sega and TI noise variants and the Game Gear stereo register. It is
   in `components/plus_psg` (`sn76489.c`, `sn76489.h`), shared with the Genesis core since
