@@ -26,6 +26,8 @@ python3 -I tools/testdata/nes_testrom.py --battery -o "$OUT/data/plus_batt.nes" 
 python3 -I tools/testdata/sms_testrom.py -o "$OUT/data/plus_test.sms" >/dev/null || exit 1
 python3 -I tools/testdata/sms_testrom.py --battery -o "$OUT/data/plus_batt.sms" >/dev/null || exit 1
 python3 -I tools/testdata/sms_testrom.py --gg -o "$OUT/data/plus_test.gg" >/dev/null || exit 1
+python3 -I tools/testdata/md_testrom.py -o "$OUT/data/plus_test.md" >/dev/null || exit 1
+python3 -I tools/testdata/md_testrom.py --battery -o "$OUT/data/plus_batt.md" >/dev/null || exit 1
 # Bad files: random bytes, and an iNES header naming a mapper the core does not have (255)
 head -c 40976 /dev/urandom > "$OUT/data/plus_bad.nes"
 python3 -I -c 'import sys; open(sys.argv[1], "wb").write(b"NES\x1a\x02\x01\xf0\xf0" + bytes(8) + bytes(40960))' \
@@ -58,7 +60,7 @@ check() { # label, pattern, command words...
 }
 key() { $C cmd plus rawkey "$@" >/dev/null 2>&1; }    # row col down|up|ms
 # Tab5 Keyboard matrix places
-K_ESC="0 0"; K_X="4 3"; K_Z="4 2"; K_UP="3 11"; K_RIGHT="4 12"; K_DOWN="4 11"; K_ENTER="3 13"
+K_ESC="0 0"; K_X="4 3"; K_Z="4 2"; K_C="4 4"; K_UP="3 11"; K_RIGHT="4 12"; K_DOWN="4 11"; K_ENTER="3 13"
 
 $C wait 30 >/dev/null || { echo "FAIL the app does not answer"; exit 1; }
 CL=$($C cmd crashlog 2>&1)
@@ -211,6 +213,85 @@ $C cmd plus open $D/sms/plus_tiny.sms >/dev/null; sleep 1.5; S=$(status)
     || fail "sms: a bad file gets a clear message ($S)"
 $C cmd plus nav ok >/dev/null; sleep 0.5
 
+# ---- Genesis (our own 68000 + Z80 test cartridge, tools/testdata/md_testrom.py)
+$PUT "$OUT/data/plus_test.md" $D/md/plus_test.md "$OUT/data/plus_batt.md" $D/md/plus_batt.md \
+    || fail "copy the Genesis test games"
+$PUT --delete $D/md/saves/plus_batt.sav
+check "open the Genesis test game" "^ok: opening" plus open $D/md/plus_test.md
+if wait_for state playing 10; then
+    pass "Genesis playing"
+    sleep 4; S=$(status); P=$(perf); echo "INFO md: $S"; echo "INFO md: $P"
+    FPS=$(field "$S" fps); EU=$(field "$P" emu_us)
+    gt "$FPS" 59 && pass "Genesis at full speed ($FPS fps)" || fail "Genesis at full speed ($FPS fps)"
+    [ "$(field "$P" video_failed)" = 0 ] && pass "Genesis pictures through the accelerator" || fail "Genesis pictures ($P)"
+    gt "$(field "$P" shown)" "$(( $(field "$P" frames) * 4 / 10 ))" && pass "Genesis shows its frames" \
+        || fail "Genesis shows its frames ($P)"
+    gt "$(field "$P" audio_us)" 0 && pass "Genesis sound written to the speaker" || fail "Genesis sound ($P)"
+    echo "$S" | grep -q "h40=1" && pass "Genesis 40-cell mode (320 wide)" || fail "Genesis 40-cell mode ($S)"
+    shot 30-md
+    G0=$(pic); sleep 0.5; G1=$(pic)
+    [ -n "$G0" ] && [ "$G0" = "$G1" ] && pass "md: picture steady without input" || fail "md: picture steady ($G0 $G1)"
+    # Genesis A, B and C each recolour their own palette: three different pictures
+    $C cmd plus pad b 400 >/dev/null & sleep 0.25; GA=$(pic); wait
+    $C cmd plus pad a 400 >/dev/null & sleep 0.25; GB=$(pic); wait
+    $C cmd plus pad c 400 >/dev/null & sleep 0.25; GC=$(pic); wait
+    sleep 0.3; G2=$(pic)
+    [ "$GA" != "$G0" ] && [ "$GB" != "$G0" ] && [ "$GC" != "$G0" ] && [ "$GA" != "$GB" ] && [ "$GB" != "$GC" ] \
+        && [ "$GA" != "$GC" ] && pass "md: A, B and C each change the picture their own way" \
+        || fail "md: A, B, C ($G0 $GA $GB $GC)"
+    [ "$G2" = "$G0" ] && pass "md: releasing them restores the picture" || fail "md: release ($G0 $G2)"
+    if [ "$KBD" = 1 ]; then
+        U=$($C cmd plus rawkey $K_C 300 2>&1 | tail -1)
+        echo "$U" | grep -q "usage 0x06" && pass "md: keyboard C is usage 0x06" || fail "md: C key ($U)"
+        key $K_C down; sleep 0.3; KC=$(pic); P=$(perf); key $K_C up; sleep 0.3
+        [ "$KC" = "$GC" ] && pass "md: keyboard C is Genesis C" || fail "md: keyboard C ($KC $GC)"
+        [ "$(field "$P" keys)" = 0x100 ] && pass "md: keyboard C held (keys=0x100)" || fail "md: keyboard C keys ($P)"
+        key $K_Z down; sleep 0.3; KZ=$(pic); key $K_Z up; sleep 0.3
+        [ "$KZ" = "$GA" ] && pass "md: keyboard Z is Genesis A" || fail "md: keyboard Z ($KZ $GA)"
+    fi
+    CT=$($C cmd plus controls 2>&1 | tail -1); echo "INFO $CT"
+    TC=$(field "$CT" c)
+    if [ -n "$TC" ]; then
+        $C cmd plus tap ${TC%,*} ${TC#*,} 1200 >/dev/null & sleep 0.5; P=$(perf); TP=$(pic); wait
+        [ "$(field "$P" pad)" = 0x100 ] && [ "$(field "$P" src)" = touch ] && pass "md: touch C button" \
+            || fail "md: touch C button ($P)"
+        [ "$TP" = "$GC" ] && pass "md: touch C is Genesis C" || fail "md: touch C picture ($TP $GC)"
+        sleep 0.5
+    else
+        fail "md: a third touch button ($CT)"
+    fi
+    $C cmd plus pad start 150 >/dev/null; sleep 0.5; G3=$(pic)
+    [ "$G3" != "$G0" ] && pass "md: Start reaches the game" || fail "md: Start reaches the game"
+    shot 31-md-start
+    $C cmd plus pad start 150 >/dev/null; sleep 0.5
+    [ "$(pic)" = "$G0" ] && pass "md: Start again turns it back" || fail "md: Start again"
+    $C cmd plus pad right 250 >/dev/null; sleep 0.6; G4=$(pic)
+    [ "$G4" != "$G0" ] && pass "md: the d-pad scrolls the picture" || fail "md: d-pad"
+    shot 32-md-scrolled
+    $C cmd plus reset >/dev/null; sleep 1.5
+    [ "$(pic)" = "$G0" ] && pass "md: reset" || fail "md: reset"
+    $C cmd plus quit >/dev/null; wait_for state menu 5 && pass "quit md" || fail "quit md"
+else
+    fail "Genesis playing"; status
+fi
+# save RAM: Genesis A counts at $200001
+$C cmd plus open $D/md/plus_batt.md >/dev/null; wait_for state playing 10; sleep 1
+N0=$(pic)
+$C cmd plus pad b 200 >/dev/null; sleep 0.5; $C cmd plus pad b 200 >/dev/null; sleep 0.5
+N2=$(pic)
+[ "$N2" != "$N0" ] && pass "md: Genesis A changes the save RAM" || fail "md: Genesis A changes the save RAM"
+$C cmd plus quit >/dev/null; wait_for state menu 5
+check "md save RAM saved" "size=16384" plus file $D/md/saves/plus_batt.sav sum
+$C cmd plus open $D/md/plus_batt.md >/dev/null; wait_for state playing 10; sleep 1
+[ "$(pic)" = "$N2" ] && pass "md save RAM loaded again" || fail "md save RAM loaded again"
+$C cmd plus quit >/dev/null; wait_for state menu 5
+head -c 4096 /dev/zero > "$OUT/data/tiny.md"
+$PUT "$OUT/data/tiny.md" $D/md/plus_tiny.md
+$C cmd plus open $D/md/plus_tiny.md >/dev/null; sleep 1.5; S=$(status)
+[ "$(field "$S" screen)" = message ] && echo "$S" | grep -q "Not a Genesis game" && pass "md: a bad file gets a clear message" \
+    || fail "md: a bad file gets a clear message ($S)"
+$C cmd plus nav ok >/dev/null; sleep 0.5
+
 # ---- end
 $C cmd plus home >/dev/null; sleep 1
 CL=$($C cmd crashlog 2>&1)
@@ -218,7 +299,8 @@ echo "$CL" | grep -q "no crash kept" && pass "no crash during the test" || { fai
 $PUT --delete $D/nes/plus_test.nes $D/nes/plus_batt.nes $D/nes/plus_bad.nes $D/nes/plus_mapper.nes \
      $D/nes/saves/plus_batt.sav $D/nes/saves/plus_test.sav $D/sms/plus_test.sms $D/sms/plus_batt.sms \
      $D/sms/plus_tiny.sms $D/sms/saves/plus_batt.sav $D/sms/saves/plus_test.sav $D/gg/plus_test.gg \
-     $D/gg/saves/plus_test.sav
+     $D/gg/saves/plus_test.sav $D/md/plus_test.md $D/md/plus_batt.md $D/md/plus_tiny.md \
+     $D/md/saves/plus_batt.sav $D/md/saves/plus_test.sav
 $C launcher >/dev/null 2>&1
 [ $R = 0 ] && echo "ALL PASSED" || echo "SOME FAILED"
 exit $R
