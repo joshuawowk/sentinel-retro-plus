@@ -1020,12 +1020,15 @@ void gwenesis_vdp_render_line(int line)
   //unsigned int line = scan_line;
   //  if (line == 0) gwenesis_vdp_render_config();
 
-  // interlace mode not implemented
-  if (BITS(gwenesis_vdp_regs[12], 1, 2) != 0)
-    return;
-
   if (line >= (REG1_PAL ? 240 : 224))
     return;
+
+  /* Retro Plus: a blanked display shows the backdrop colour, as the console does, and so does an
+     interlaced one (not drawn here); leaving the line as it was would show an older picture. */
+  if (BITS(gwenesis_vdp_regs[12], 1, 2) != 0 || REG0_DISABLE_DISPLAY || !REG1_DISP_ENABLED) {
+    memset(&screen_buffer[line * 320], gwenesis_vdp_regs[7] & 0x3F, REG12_MODE_H40 ? 320 : 256);
+    return;
+  }
 
 #ifdef _HOST_
   memset(screen, 0, SCREEN_WIDTH * 4);

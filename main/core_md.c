@@ -73,10 +73,16 @@ void saveGwenesisStateSetBuffer(SaveState *state, const char *tagName, void *buf
 static bool s_open;
 static uint8_t *s_rom;
 static size_t s_rom_size;
-static uint8_t *s_idx_mem;              /* the VDP's 8-bit picture, IDX_PAD bytes in */
-static uint8_t *s_idx;
+/* The VDP's 8-bit pictures, IDX_PAD bytes in: it draws into one while frame() converts the other,
+   possibly on the other CPU core (parallel_frame) */
+static uint8_t *s_idx_mem[2];
+static uint8_t *s_idx[2];
+static int s_back;                      /* the one the VDP draws into */
+static int s_ready;                     /* the last one finished */
+static int s_ready_w, s_ready_h;
+static uint16_t s_pal[2][CRAM_MAX_SIZE * 4];    /* each picture's palette, as at its last line */
 static uint16_t *s_rgb;
-static bool s_drawn;
+static bool s_drawn;                    /* s_ready holds a picture frame() has not converted */
 static plus_frame_t s_frame;
 static int16_t *s_snd;                  /* stereo, interleaved */
 static int s_snd_frames;
@@ -135,12 +141,13 @@ static bool md_open(const char *path, const char *save_path, char *err, size_t e
         return false;
     }
     s_rom = malloc(ROM_SPACE);          /* PSRAM: far too big for internal RAM */
-    s_idx_mem = plus_alloc_fast(IDX_W * IDX_H + 2 * IDX_PAD);
+    s_idx_mem[0] = plus_alloc_fast(IDX_W * IDX_H + 2 * IDX_PAD);
+    s_idx_mem[1] = plus_alloc_fast(IDX_W * IDX_H + 2 * IDX_PAD);
     s_rgb = plus_alloc_pixels(IDX_W * IDX_H * 2);
     VRAM = plus_alloc_fast(VRAM_MAX_SIZE);
     s_sram = malloc(SRAM_SIZE);
     s_snd = calloc(OUT_MAX * 2, sizeof(int16_t));
-    if (!s_rom || !s_idx_mem || !s_rgb || !VRAM || !s_sram || !s_snd) {
+    if (!s_rom || !s_idx_mem[0] || !s_idx_mem[1] || !s_rgb || !VRAM || !s_sram || !s_snd) {
         fclose(f);
         snprintf(err, errlen, "Not enough memory");
         md_close();
@@ -155,7 +162,10 @@ static bool md_open(const char *path, const char *save_path, char *err, size_t e
         return false;
     }
     s_rom_size = (size_t)size;
-    s_idx = s_idx_mem + IDX_PAD;
+    s_idx[0] = s_idx_mem[0] + IDX_PAD;
+    s_idx[1] = s_idx_mem[1] + IDX_PAD;
+    s_back = 0;
+    s_ready = 1;
 
     /* A Genesis cartridge says SEGA at $100 (after a 512-byte header in the interleaved .smd
        format, where it is split across blocks: let those through) */
@@ -209,7 +219,7 @@ static bool md_open(const char *path, const char *save_path, char *err, size_t e
 
     s_open = true;
     s_frames = 0;
-    s_drawn = false;
+    __atomic_store_n(&s_drawn, false, __ATOMIC_RELEASE);
     s_phase = 0;
     s_prev = 0;
     s_frame = (plus_frame_t){.pixels = s_rgb, .w = 320, .h = 224, .stride = IDX_W};
@@ -275,7 +285,7 @@ static void md_run_frame(uint32_t pad, bool draw)
     int hint_counter = gwenesis_vdp_regs[10];
     screen_width = REG12_MODE_H40 ? 320 : 256;
     screen_height = is_pal() ? 240 : 224;
-    gwenesis_vdp_set_buffer((unsigned short *)s_idx);
+    gwenesis_vdp_set_buffer((unsigned short *)s_idx[s_back]);
     gwenesis_vdp_render_config();
 
     system_clock = 0;
@@ -312,6 +322,10 @@ static void md_run_frame(uint32_t pad, bool draw)
 
         /* vertical blank starts at the end of the last line shown */
         if (scan_line == screen_height) {
+            if (draw) {
+                /* the palette the picture was drawn with: games change it during the blank */
+                memcpy(s_pal[s_back], CRAM565, sizeof(s_pal[0]));
+            }
             if (REG1_VBLANK_INTERRUPT != 0) {
                 gwenesis_vdp_status |= STATUS_VIRQPENDING;
                 m68k_set_irq(6);
@@ -333,25 +347,34 @@ static void md_run_frame(uint32_t pad, bool draw)
     make_sound();
     s_frames++;
     if (draw) {
-        s_drawn = true;
+        s_ready = s_back;
+        s_ready_w = screen_width;
+        s_ready_h = screen_height;
+        s_back ^= 1;
+        __atomic_store_n(&s_drawn, true, __ATOMIC_RELEASE);
     }
 }
 
 static const plus_frame_t *md_frame(void)
 {
-    if (s_drawn && s_open) {
+    if (s_open && __atomic_exchange_n(&s_drawn, false, __ATOMIC_ACQ_REL)) {
         int64_t t0 = plus_time_us();
-        int w = screen_width, h = screen_height;
+        int w = s_ready_w, h = s_ready_h;
+        const uint8_t *idx = s_idx[s_ready];
+        const uint16_t *pal = s_pal[s_ready];
+        /* four pixels at a time: lines and widths (256, 320) are multiples of 4, little-endian */
         for (int y = 0; y < h; y++) {
-            const uint8_t *src = s_idx + y * IDX_W;
-            uint16_t *dst = s_rgb + y * IDX_W;
-            for (int x = 0; x < w; x++) {
-                dst[x] = CRAM565[src[x]];
+            const uint32_t *src = (const uint32_t *)(idx + y * IDX_W);
+            uint32_t *dst = (uint32_t *)(s_rgb + y * IDX_W);
+            for (int x = 0; x < w; x += 4) {
+                uint32_t v = *src++;
+                dst[0] = pal[v & 0xFF] | (uint32_t)pal[(v >> 8) & 0xFF] << 16;
+                dst[1] = pal[(v >> 16) & 0xFF] | (uint32_t)pal[v >> 24] << 16;
+                dst += 2;
             }
         }
         s_frame.w = w;
         s_frame.h = h;
-        s_drawn = false;
         s_conv_us = (uint32_t)(plus_time_us() - t0);
     }
     return &s_frame;
@@ -411,9 +434,11 @@ static void md_close(void)
     ROM_DATA = NULL;
     free(s_rom);
     s_rom = NULL;
-    free(s_idx_mem);
-    s_idx_mem = NULL;
-    s_idx = NULL;
+    for (int i = 0; i < 2; i++) {
+        free(s_idx_mem[i]);
+        s_idx_mem[i] = NULL;
+        s_idx[i] = NULL;
+    }
     free(s_rgb);
     s_rgb = NULL;
     free(VRAM);
@@ -442,6 +467,7 @@ const plus_core_t core_md = {
     .exts = ".md .bin .gen",
     .keys = "A (Z), B (X), C (C), Start",
     .buttons = 3,
+    .parallel_frame = true,
     .open = md_open,
     .run_frame = md_run_frame,
     .frame = md_frame,

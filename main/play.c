@@ -9,6 +9,11 @@
  * meanwhile the PPA scales the picture. The core turns its next picture into RGB565 only once the
  * PPA has finished with the last one, so one buffer is enough. When a frame takes longer than the console's frame, the
  * next picture is skipped (never two in a row).
+ *
+ * A core that keeps two pictures (parallel_frame) has its pictures converted and handed to the PPA
+ * by a task on the other CPU core, the presenter, while this one emulates the next frame. The
+ * presenter owns the picture until it is idle again: the game loop waits for that before touching
+ * the screen itself (menus, leaving) and before handing it the next picture.
  */
 #include <errno.h>
 #include <stdio.h>
@@ -20,6 +25,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "input.h"
 #include "plus_util.h"
@@ -56,6 +62,73 @@ static void layout(const plus_frame_t *f, int *lw, int *lh)
     *lh = f->h;
 }
 
+/* Convert the last drawn picture and hand it to the PPA. */
+static void present(const plus_core_t *core, int *lw, int *lh)
+{
+    video_finish();                     /* the PPA is done with the last picture */
+    const plus_frame_t *f = core->frame();
+    if (f->w != *lw || f->h != *lh) {
+        layout(f, lw, lh);
+    }
+    video_show_frame(f->pixels, f->w, f->h, f->stride);
+    if (g_app.pic_wanted) {
+        uint32_t crc = 0;
+        for (int y = 0; y < f->h; y++) {
+            crc = plus_crc32(crc, f->pixels + y * f->stride, (size_t)f->w * 2);
+        }
+        g_app.pic_crc = crc;
+        g_app.pic_wanted = false;
+    }
+    g_app.shown++;
+}
+
+static struct {
+    TaskHandle_t task;
+    SemaphoreHandle_t go, idle;
+    const plus_core_t *core;
+    int lw, lh;
+} s_pres;
+
+static void presenter_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        xSemaphoreTake(s_pres.go, portMAX_DELAY);
+        int64_t t0 = esp_timer_get_time();
+        present(s_pres.core, &s_pres.lw, &s_pres.lh);
+        g_app.present_us = (uint32_t)(esp_timer_get_time() - t0);
+        video_finish();                 /* shown: nothing left pending for the game loop */
+        xSemaphoreGive(s_pres.idle);
+    }
+}
+
+/* The presenter, on the core the game loop does not run on; false if it cannot be started. */
+static bool presenter_start(void)
+{
+    if (s_pres.task) {
+        return true;
+    }
+    s_pres.go = xSemaphoreCreateBinary();
+    s_pres.idle = xSemaphoreCreateBinary();
+    if (!s_pres.go || !s_pres.idle) {
+        return false;
+    }
+    xSemaphoreGive(s_pres.idle);
+    int other = xPortGetCoreID() == 0 ? 1 : 0;
+    if (xTaskCreatePinnedToCore(presenter_task, "present", 6144, NULL, 4, &s_pres.task, other) != pdPASS) {
+        s_pres.task = NULL;
+        return false;
+    }
+    return true;
+}
+
+/* Wait until the presenter is done with the last picture it was given. */
+static void presenter_wait(void)
+{
+    xSemaphoreTake(s_pres.idle, portMAX_DELAY);
+    xSemaphoreGive(s_pres.idle);
+}
+
 bool play_run(const plus_core_t *core, const char *path)
 {
     char save[APP_PATH_MAX + 32];
@@ -79,6 +152,12 @@ bool play_run(const plus_core_t *core, const char *path)
     input_set_buttons(core->buttons);
     int lw = 0, lh = 0;
     layout(core->frame(), &lw, &lh);
+    bool par = core->parallel_frame && presenter_start();
+    if (par) {
+        s_pres.core = core;
+        s_pres.lw = lw;
+        s_pres.lh = lh;
+    }
     const float frame_us = 1e6f / core->fps();
     bool skip_next = false;
     int64_t fps_t0 = esp_timer_get_time();
@@ -105,6 +184,9 @@ bool play_run(const plus_core_t *core, const char *path)
             core->reset();
         }
         if (req == REQ_MENU || menu) {
+            if (par) {
+                presenter_wait();
+            }
             video_finish();
             core->flush();
             audio_silence();
@@ -133,34 +215,27 @@ bool play_run(const plus_core_t *core, const char *path)
         int64_t t1 = esp_timer_get_time();
         g_app.emu_us = (uint32_t)(t1 - t0);
         g_app.frames++;
-        if (draw) {
-            video_finish();                 /* the PPA is done with the last picture */
-            const plus_frame_t *f = core->frame();
-            if (f->w != lw || f->h != lh) {
-                layout(f, &lw, &lh);
-            }
-            video_show_frame(f->pixels, f->w, f->h, f->stride);
-            if (g_app.pic_wanted) {
-                uint32_t crc = 0;
-                for (int y = 0; y < f->h; y++) {
-                    crc = plus_crc32(crc, f->pixels + y * f->stride, (size_t)f->w * 2);
-                }
-                g_app.pic_crc = crc;
-                g_app.pic_wanted = false;
-            }
-            g_app.shown++;
+        if (draw && par) {
+            presenter_wait();               /* done with the picture before this one */
+            xSemaphoreGive(s_pres.go);
+        } else if (draw) {
+            present(core, &lw, &lh);
         } else {
             g_app.skipped++;
         }
         int64_t t2 = esp_timer_get_time();
-        g_app.present_us = (uint32_t)(t2 - t1);
+        if (!par) {
+            g_app.present_us = (uint32_t)(t2 - t1);
+        }
 
         const int16_t *snd;
         int n = core->audio(&snd);
         if (audio_ready()) {
             audio_write(snd, n);
             g_app.audio_us = audio_write_us();
-            video_poll();
+            if (!par) {
+                video_poll();
+            }
         } else {
             /* No codec: keep time with the clock instead */
             deadline += (int64_t)frame_us;
@@ -183,6 +258,9 @@ bool play_run(const plus_core_t *core, const char *path)
         }
     }
 
+    if (par) {
+        presenter_wait();
+    }
     video_finish();
     input_game_end();
     audio_silence();

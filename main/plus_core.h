@@ -37,6 +37,9 @@ typedef struct plus_core {
     const char *exts;       /* accepted file extensions, lower case, space separated: ".nes" */
     const char *keys;       /* the buttons it uses, for the help line */
     int buttons;            /* face buttons on the touch controls: 2 (B, A) or 3 (B, A, C) */
+    /* The core keeps two pictures: frame() may run on the other CPU core while the next
+     * run_frame() runs, and the player waits for it to return as soon as that run_frame() ends. */
+    bool parallel_frame;
 
     /*
      * Load the game in `path`; its battery save, if the cartridge has one, lives in `save_path`
