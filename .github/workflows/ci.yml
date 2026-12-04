@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A newer push to the same branch or pull request stops the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: Host tests
+    runs-on: ${{ vars.CI_RUNNER || 't630' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cores, CPU and sound chip, with our own test programs
+        run: bash tests/host/run.sh
+
+  build:
+    name: App build (ESP-IDF v6.1, esp32p4)
+    runs-on: ${{ vars.CI_RUNNER || 't630' }}
+    steps:
+      # A stopped run's build container can leave root-owned folders, and may still be writing.
+      - name: Remove the last run's build folders
+        run: |
+          for i in $(seq 1 36); do sudo rm -rf build build-idf5 && exit 0; sleep 10; done
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the app's version comes from git describe
+      - name: Build both images
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.1
+          target: esp32p4
+          command: bash tools/package.sh .
+      - name: Give the build folder back
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" build || true
+      - name: Fits Sentinel's room for apps
+        run: python3 tools/check_size.py .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-retro-plus
+          path: |
+            build/sentinel-retro-plus.bin
+            build/sentinel-retro-plus-merged.bin
+            build/sentinel-retro-plus.elf
+
+  build-idf5:
+    name: App build (ESP-IDF v5.4.1, esp32p4)
+    runs-on: ${{ vars.CI_RUNNER || 't630' }}
+    steps:
+      - name: Remove the last run's build folders
+        run: |
+          for i in $(seq 1 36); do sudo rm -rf build build-idf5 && exit 0; sleep 10; done
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.4.1
+          target: esp32p4
+          command: >-
+            pip install --quiet "idf-component-manager==2.5.2" &&
+            idf.py -B build-idf5 build
+      - name: Give the build folder back
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" build-idf5 || true

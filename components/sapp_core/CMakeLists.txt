@@ -1,0 +1,20 @@
+idf_component_register(SRCS "sapp.c" "console.c" "settings.c" "crashlog.c" "sn_logring.c" "cmds_core.c" "auth.c" "sdcfg.c" "app_info.c"
+                       INCLUDE_DIRS "include"
+                       REQUIRES esp_system
+                       PRIV_REQUIRES nvs_flash esp_partition spi_flash esp_driver_usb_serial_jtag esp_timer
+                                     esp_app_format app_update heap esp_hw_support esp_rom riscv)
+
+# Record the panic reason and PC in the RTC crash block before ESP-IDF's handler resets.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
+
+# Sentinel app information (app_info.c): the asset defaults to "<project name>.bin" (a string
+# literal is needed, so it is chosen here), and the linker must keep the struct although
+# nothing refers to it.
+idf_build_get_property(project_name PROJECT_NAME)
+if("${CONFIG_SAPP_ASSET}" STREQUAL "")
+    set(sapp_asset "${project_name}.bin")
+else()
+    set(sapp_asset "${CONFIG_SAPP_ASSET}")
+endif()
+target_compile_definitions(${COMPONENT_LIB} PRIVATE SAPP_ASSET_NAME="${sapp_asset}")
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-u sentinel_app_info")

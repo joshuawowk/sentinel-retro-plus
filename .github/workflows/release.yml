@@ -1,0 +1,73 @@
+name: Release
+
+# A v* tag builds the app and publishes a GitHub release with both images and the source code
+# GitHub attaches to every release. Notes come from docs/releases/<tag>.md on main. For a tag
+# pushed before this workflow existed, run it by hand with that tag.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag, for example v0.1.0
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release (ESP-IDF v6.1, esp32p4)
+    runs-on: ${{ vars.CI_RUNNER || 't630' }}
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      NAME: sentinel-retro-plus
+    steps:
+      - name: Remove old build output
+        run: |
+          for i in $(seq 1 12); do sudo rm -rf build build-* && exit 0; sleep 20; done
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+      - name: The checkout is the tag
+        run: test "$(git describe --tags --exact-match HEAD)" = "$TAG"
+      - name: Build both images
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.1
+          target: esp32p4
+          command: bash tools/package.sh .
+      - name: Give the build output back
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" .
+      - name: Fits Sentinel's room for apps
+        run: python3 tools/check_size.py .
+      - name: The image's version is the tag
+        run: |
+          v=$(python3 -c "import json; print(json.load(open('build/project_description.json'))['project_version'])")
+          echo "image version: $v"
+          test "$v" = "$TAG"
+      - name: Checksums and notes
+        run: |
+          (cd build && sha256sum "$NAME.bin" "$NAME-merged.bin" > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          git fetch -q origin main
+          if git cat-file -e "origin/main:docs/releases/$TAG.md" 2>/dev/null; then
+            git show "origin/main:docs/releases/$TAG.md" > build/notes.md
+          else
+            echo "Retro Plus $TAG. See README.md." > build/notes.md
+          fi
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: Retro Plus ${{ env.TAG }}
+          body_path: build/notes.md
+          files: |
+            build/${{ env.NAME }}.bin
+            build/${{ env.NAME }}-merged.bin
+            build/SHA256SUMS.txt

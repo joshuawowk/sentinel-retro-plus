@@ -1,0 +1,4 @@
+dependencies:
+  idf: ">=5.4"
+  # The speaker codec (ES8388), driven in audio.c.
+  espressif/esp_codec_dev: "1.6.2"

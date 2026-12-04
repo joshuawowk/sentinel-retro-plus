@@ -1,0 +1,364 @@
+/*
+ * M5Stack Tab5 Keyboard (SKU A164): an STM32F030 behind its own I2C bus on the
+ * Tab5's internal expansion port J9 (SDA GPIO0, SCL GPIO1; INT on GPIO50 is not
+ * used), powered from the EXT 5 V rail. Register map from the keyboard's firmware
+ * (M5Tab5-Keyboard-Internal-FW, user_i2c_reg.h) and M5Stack's driver:
+ *
+ *   0x00 INT_CFG  0x01 INT_STATUS  0x02 EVENT_NUM (write 0: clear FIFO)  0x03 RGB brightness
+ *   0x10 MODE (0 normal, 1 HID, 2 char)  0x11 RGB mode
+ *   0x30 HID event: modifier, keycode (keycode 0 = released, FF FF = FIFO empty)
+ *   0x20 key event (mode 0): bit 7 pressed, bits 6-4 row, bits 3-0 column (FF = FIFO empty)
+ *   0xFE firmware version  0xFF I2C address (writing it moves the keyboard - never write)
+ *
+ * The mode lives in the keyboard's RAM and starts as 0 when it is powered; writing
+ * the mode it already has does not clear its FIFO. Like the M5MonsterC5 Tab5 app,
+ * the launcher puts it in HID mode, polls it (no interrupt pin), and probes again
+ * every half second while it is absent, so attaching it later just works.
+ */
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "driver/gpio.h"
+#include "driver/i2c_master.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "board.h"
+
+static const char *TAG = "keyboard";
+
+#define KB_ADDR      0x6D
+#define KB_SDA       0
+#define KB_SCL       1
+#define KB_HZ        100000
+
+#define REG_INT_CFG  0x00
+#define REG_SYS      0x00       /* INT_CFG, INT_STATUS, EVENT_NUM, brightness */
+#define REG_EVENTS   0x02
+#define REG_MODE     0x10
+#define REG_HID      0x30
+#define REG_KEY      0x20
+#define REG_VERSION  0xFE
+#define REG_ADDRESS  0xFF
+
+#define MODE_NORMAL  0
+#define MODE_HID     1
+
+#define HISTORY 16
+
+static i2c_master_bus_handle_t s_bus;
+static i2c_master_dev_handle_t s_dev;
+static SemaphoreHandle_t s_lock;        /* the bus: poll task and console */
+static QueueHandle_t s_queue;
+static QueueHandle_t s_rawq;            /* board_kbd_key_t, while in raw mode */
+static volatile uint8_t s_mode = MODE_HID;  /* the mode the keyboard is kept in */
+static TaskHandle_t s_task;
+static volatile bool s_present, s_stop, s_parked;
+static uint8_t s_version;
+static uint8_t s_mode_found;            /* the keyboard's mode when it was found: 0 = as powered up */
+static uint32_t s_connects, s_events;
+static struct {
+    board_kbd_event_t ev;
+    int64_t us;
+} s_hist[HISTORY];
+static unsigned s_nhist;
+
+static esp_err_t rd(uint8_t reg, uint8_t *out, size_t n)
+{
+    return i2c_master_transmit_receive(s_dev, &reg, 1, out, n, 30);
+}
+
+static esp_err_t wr(uint8_t reg, uint8_t val)
+{
+    uint8_t b[2] = {reg, val};
+    return i2c_master_transmit(s_dev, b, 2, 30);
+}
+
+/* Is a keyboard there, and does it take HID mode? */
+static bool connect(void)
+{
+    uint8_t version = 0, addr = 0, mode = 0xFF;
+    /* Register reads only: on ESP-IDF 5.4 and 6.1, i2c_master_probe() right after a read that
+     * failed (no keyboard: the address is not acknowledged) leaves the driver's receive state
+     * stale and its interrupt stores through a NULL pointer. A plain read resets that state. */
+    if (rd(REG_VERSION, &version, 1) != ESP_OK || rd(REG_ADDRESS, &addr, 1) != ESP_OK || addr != KB_ADDR) {
+        return false;
+    }
+    s_mode_found = 0xFF;
+    rd(REG_MODE, &s_mode_found, 1);
+    if (wr(REG_INT_CFG, 0) != ESP_OK ||             /* polled: no interrupt pin needed */
+        wr(REG_MODE, s_mode) != ESP_OK || rd(REG_MODE, &mode, 1) != ESP_OK || mode != s_mode ||
+        wr(REG_EVENTS, 0) != ESP_OK) {               /* drop anything queued before now */
+        return false;
+    }
+    s_version = version;
+    return true;
+}
+
+static void kb_task(void *arg)
+{
+    (void)arg;
+    int failures = 0;
+    unsigned polls = 0;
+    while (1) {
+        if (s_stop) {
+            s_parked = true;
+            vTaskDelay(portMAX_DELAY);
+        }
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        if (!s_present) {
+            if (connect()) {
+                s_present = true;
+                s_connects++;
+                failures = 0;
+                xQueueReset(s_queue);
+                xQueueReset(s_rawq);
+                ESP_LOGI(TAG, "connected (firmware 0x%02X, found in mode %u)", s_version, s_mode_found);
+            }
+            xSemaphoreGive(s_lock);
+            vTaskDelay(pdMS_TO_TICKS(s_present ? 15 : 500));
+            continue;
+        }
+        uint8_t sys[4];
+        bool ok = rd(REG_SYS, sys, sizeof(sys)) == ESP_OK;
+        if (ok && ++polls % 32 == 0) {
+            /* A keyboard that was unplugged and replugged, or reset, still answers
+             * but is back in normal mode. */
+            uint8_t mode = 0;
+            ok = rd(REG_MODE, &mode, 1) == ESP_OK && mode == s_mode;
+        }
+        for (unsigned i = 0; ok && s_mode == MODE_NORMAL && i < sys[2] && i < 16; i++) {
+            uint8_t raw;
+            if (rd(REG_KEY, &raw, 1) != ESP_OK) {
+                ok = false;
+                break;
+            }
+            if (raw == 0xFF) {
+                break;                              /* FIFO empty */
+            }
+            board_kbd_key_t k = {.row = (raw >> 4) & 7, .col = raw & 15, .pressed = (raw & 0x80) != 0};
+            xQueueSend(s_rawq, &k, 0);
+            s_events++;
+        }
+        for (unsigned i = 0; ok && s_mode == MODE_HID && i < sys[2] && i < 16; i++) {
+            uint8_t hid[2];
+            if (rd(REG_HID, hid, 2) != ESP_OK) {
+                ok = false;
+                break;
+            }
+            if (hid[0] == 0xFF && hid[1] == 0xFF) {
+                break;                              /* FIFO empty */
+            }
+            board_kbd_event_t ev = {.modifier = hid[0], .keycode = hid[1]};
+            xQueueSend(s_queue, &ev, 0);
+            s_hist[s_nhist % HISTORY].ev = ev;
+            s_hist[s_nhist % HISTORY].us = esp_timer_get_time();
+            s_nhist++;
+            s_events++;
+        }
+        failures = ok ? 0 : failures + 1;
+        if (failures >= 3) {
+            s_present = false;
+            ESP_LOGI(TAG, "disconnected");
+        }
+        xSemaphoreGive(s_lock);
+        vTaskDelay(pdMS_TO_TICKS(15));
+    }
+}
+
+esp_err_t board_kbd_start(void)
+{
+    if (s_bus) {
+        return ESP_OK;
+    }
+    /* Controller 0 is the system bus (GPIO31/32). */
+    i2c_master_bus_config_t cfg = {
+        .i2c_port = 1,
+        .sda_io_num = KB_SDA,
+        .scl_io_num = KB_SCL,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    esp_err_t err = i2c_new_master_bus(&cfg, &s_bus);
+    if (err != ESP_OK) {
+        return err;
+    }
+    i2c_device_config_t dev = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = KB_ADDR,
+        .scl_speed_hz = KB_HZ,
+    };
+    err = i2c_master_bus_add_device(s_bus, &dev, &s_dev);
+    if (err == ESP_OK) {
+        s_lock = xSemaphoreCreateMutex();
+        s_queue = xQueueCreate(32, sizeof(board_kbd_event_t));
+        s_rawq = xQueueCreate(32, sizeof(board_kbd_key_t));
+        if (!s_lock || !s_queue || !s_rawq || xTaskCreate(kb_task, "keyboard", 3072, NULL, 3, &s_task) != pdPASS) {
+            err = ESP_ERR_NO_MEM;
+        }
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "start: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+bool board_kbd_present(void) { return s_present; }
+uint8_t board_kbd_mode_found(void) { return s_mode_found; }
+
+int board_kbd_regs(uint8_t sys[4], uint8_t mode[2], uint8_t hid[2])
+{
+    if (!s_bus || !s_present) {
+        return -1;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int err = rd(REG_SYS, sys, 4) != ESP_OK || rd(REG_MODE, mode, 2) != ESP_OK;
+    /* Reading 0x30 takes an event off the keyboard's queue: only when it is empty. */
+    hid[0] = hid[1] = 0;
+    if (!err && sys[2] == 0) {
+        err = rd(REG_HID, hid, 2) != ESP_OK;
+    }
+    xSemaphoreGive(s_lock);
+    return err ? -1 : 0;
+}
+uint8_t board_kbd_version(void) { return s_version; }
+uint32_t board_kbd_connects(void) { return s_connects; }
+uint32_t board_kbd_events(void) { return s_events; }
+
+bool board_kbd_get(board_kbd_event_t *ev)
+{
+    return s_queue && xQueueReceive(s_queue, ev, 0) == pdTRUE;
+}
+
+void board_kbd_inject(const board_kbd_event_t *ev)
+{
+    /* A press and its release, queued as if read from the keyboard. */
+    board_kbd_event_t up = {.modifier = ev->modifier, .keycode = 0};
+    if (s_queue && xQueueSend(s_queue, ev, pdMS_TO_TICKS(200)) == pdTRUE) {
+        xQueueSend(s_queue, &up, pdMS_TO_TICKS(200));
+    }
+}
+
+int board_kbd_history(board_kbd_event_t *out, uint32_t *age_ms, int max)
+{
+    int n = 0;
+    int64_t now = esp_timer_get_time();
+    for (unsigned i = s_nhist; i > 0 && n < max && s_nhist - i < HISTORY; i--, n++) {
+        out[n] = s_hist[(i - 1) % HISTORY].ev;
+        age_ms[n] = (uint32_t)((now - s_hist[(i - 1) % HISTORY].us) / 1000);
+    }
+    return n;
+}
+
+/*
+ * Raw mode (the keyboard's mode 0): every key's press and release with its place in the key
+ * matrix, so that keys held together all count (games). HID mode reports one key at a time.
+ */
+esp_err_t board_kbd_set_raw(bool on)
+{
+    uint8_t want = on ? MODE_NORMAL : MODE_HID;
+    if (!s_lock) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (want == s_mode) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_mode = want;
+    esp_err_t err = ESP_OK;
+    if (s_present) {
+        uint8_t mode = 0xFF;
+        /* a mode change clears the keyboard's FIFO */
+        if (wr(REG_MODE, want) != ESP_OK || rd(REG_MODE, &mode, 1) != ESP_OK || mode != want) {
+            err = ESP_FAIL;
+            s_present = false;                      /* connect() tries again with s_mode */
+        }
+    }
+    xQueueReset(s_queue);
+    xQueueReset(s_rawq);
+    xSemaphoreGive(s_lock);
+    return err;
+}
+
+bool board_kbd_raw(void) { return s_mode == MODE_NORMAL; }
+
+bool board_kbd_get_key(board_kbd_key_t *k)
+{
+    return s_rawq && xQueueReceive(s_rawq, k, 0) == pdTRUE;
+}
+
+void board_kbd_inject_key(const board_kbd_key_t *k)
+{
+    if (s_rawq) {
+        xQueueSend(s_rawq, k, pdMS_TO_TICKS(200));
+    }
+}
+
+/*
+ * The HID usage of each key in the matrix (unshifted), from the layout printed on the keys:
+ * row 0 Esc 1-0 - = Del; row 1 ` and the shifted digits [ ] \; row 2 Tab Q-P ; ' Backspace;
+ * row 3 Fn Shift A-L Up _ Enter; row 4 Ctrl Alt Z-M . Left Down Right Space.
+ */
+static const uint8_t s_usage[5][14] = {
+    {0x29, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x4C},
+    {0x35, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2F, 0x30, 0x31},
+    {0x2B, 0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x33, 0x34, 0x2A},
+    {0x00, 0xE1, 0x04, 0x16, 0x07, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x52, 0x2D, 0x28},
+    {0xE0, 0xE2, 0x1D, 0x1B, 0x06, 0x19, 0x05, 0x11, 0x10, 0x37, 0x50, 0x51, 0x4F, 0x2C},
+};
+
+uint8_t board_kbd_usage(const board_kbd_key_t *k)
+{
+    return k->row < 5 && k->col < 14 ? s_usage[k->row][k->col] : 0;
+}
+
+int board_kbd_scan(uint8_t *found, int max)
+{
+    if (!s_bus) {
+        return -1;
+    }
+    int n = 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    /* A plain write first: probing right after a failed read faults (see connect()). */
+    uint8_t reg = REG_VERSION;
+    i2c_master_transmit(s_dev, &reg, 1, 30);
+    for (int a = 0x08; a < 0x78 && n < max; a++) {
+        if (i2c_master_probe(s_bus, (uint16_t)a, 20) == ESP_OK) {
+            found[n++] = (uint8_t)a;
+        }
+    }
+    xSemaphoreGive(s_lock);
+    return n;
+}
+
+/*
+ * Hand the keyboard back before restarting into a firmware: no transaction cut in
+ * half, back in normal mode with its FIFO empty - as it is when powered up - so a
+ * firmware that drives it (the M5MonsterC5 app sets HID or char mode) starts clean
+ * instead of inheriting keys pressed in the launcher. The EXT 5 V rail stays on,
+ * as every Tab5 BSP leaves it.
+ */
+void board_kbd_release(void)
+{
+    if (!s_bus) {
+        return;
+    }
+    s_stop = true;
+    for (int i = 0; i < 20 && !s_parked; i++) {
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(100)) == pdTRUE) {
+        if (s_present) {
+            wr(REG_MODE, MODE_NORMAL);              /* a mode change clears the FIFO */
+            wr(REG_EVENTS, 0);
+            wr(REG_INT_CFG, 0);
+        }
+        i2c_master_bus_rm_device(s_dev);
+        i2c_del_master_bus(s_bus);
+        s_bus = NULL;
+        gpio_reset_pin(KB_SDA);
+        gpio_reset_pin(KB_SCL);
+    }
+}
