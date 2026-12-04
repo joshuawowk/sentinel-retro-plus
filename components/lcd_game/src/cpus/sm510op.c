@@ -6,7 +6,6 @@
 
 #include "gw_type_defs.h"
 #include "sm510.h"
-#include <assert.h>
 
 // internal helpers
 
@@ -455,8 +454,10 @@ void sm510_op_clkhi()
 	m_clk_div = 2;
 }
 
+/* Retro Plus: an unknown opcode is counted and skipped; the assert stopped the whole app. */
+unsigned int sm510_illegal_count;
+
 void sm510_op_illegal()
 {
-	printf("unknown opcode $%02X at $%04X\n", m_op, m_prev_pc);
-	assert(0);
+	sm510_illegal_count++;
 }

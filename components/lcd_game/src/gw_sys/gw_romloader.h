@@ -64,6 +64,7 @@ __license__ = "GPLv3"
 
 /* ADD ROM SUPPORT */
 /* Large memory to store all objects from external flash */
+#define GW_ROM_SIZE_MAX 400000U
 extern unsigned char *GW_ROM;
 
 /* ROM in RAM : objects pointers */
@@ -146,6 +147,8 @@ typedef struct gwromheader_s
 
 extern gwromheader_t gw_head;
 
-bool gw_romloader();
+/* Retro Plus: load an unpacked ROM (a copy is kept in GW_ROM); free it when the game ends. */
+bool gw_romloader_rom2ram(const unsigned char *src, unsigned int len);
+void gw_romloader_free(void);
 
 #endif /* _GW_ROMLOADER_H_ */

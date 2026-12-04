@@ -254,5 +254,6 @@ void sm510_op_dta();
 void sm510_op_clklo();
 void sm510_op_clkhi();
 void sm510_op_illegal();
+extern unsigned int sm510_illegal_count; /* Retro Plus: unknown opcodes skipped since start */
 
 #endif // _SM510_H_

@@ -52,8 +52,7 @@ void gw_system_blit(unsigned short *active_framebuffer);
 // Audio init
 void gw_system_sound_init();
 
-// ROM loader
-bool gw_system_romload();
+// ROM loader: Retro Plus calls gw_romloader_rom2ram() (gw_romloader.h)
 
 // get buttons state
 unsigned int gw_get_buttons();

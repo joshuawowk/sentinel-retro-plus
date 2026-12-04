@@ -183,7 +183,6 @@ bool gw_system_config()
 void gw_system_reset() { device_reset(); }
 void gw_system_start() { device_start(); }
 void gw_system_blit(unsigned short *active_framebuffer) { device_blit(active_framebuffer); }
-bool gw_system_romload() { return gw_romloader(); }
 
 /******** Audio functions *******************/
 static unsigned char mspeaker_data = 0;
