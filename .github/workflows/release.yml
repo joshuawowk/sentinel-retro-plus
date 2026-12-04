@@ -58,7 +58,11 @@ jobs:
           (cd build && sha256sum "$NAME.bin" "$NAME-merged.bin" > SHA256SUMS.txt && cat SHA256SUMS.txt)
           git fetch -q origin main
           if git cat-file -e "origin/main:docs/releases/$TAG.md" 2>/dev/null; then
-            git show "origin/main:docs/releases/$TAG.md" > build/notes.md
+            # The notes link to other files relative to docs/releases/; on the release page those
+            # links must be absolute, at the tag.
+            base="https://github.com/$GITHUB_REPOSITORY/blob/$TAG"
+            git show "origin/main:docs/releases/$TAG.md" |
+              sed -E "s#\]\(\.\./\.\./#](${base}/#g; s#\]\(\.\./#](${base}/docs/#g" > build/notes.md
           else
             echo "Retro Plus $TAG. See README.md." > build/notes.md
           fi
