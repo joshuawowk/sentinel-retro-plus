@@ -53,6 +53,11 @@ jobs:
           v=$(python3 -c "import json; print(json.load(open('build/project_description.json'))['project_version'])")
           echo "image version: $v"
           test "$v" = "$TAG"
+      - name: Sign the app image (when the app signing key is set)
+        uses: joshuawowk/sentinel-components/tools/sign-app@11ea5d6ebd3a60fb57c86ad4a28f66b561f6d659
+        with:
+          images: build/${{ env.NAME }}.bin
+          key: ${{ secrets.SENTINEL_APP_SIGNING_KEY_PEM }}
       - name: Checksums and notes
         run: |
           (cd build && sha256sum "$NAME.bin" "$NAME-merged.bin" > SHA256SUMS.txt && cat SHA256SUMS.txt)
