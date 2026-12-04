@@ -95,6 +95,7 @@ static bool s_save_failed;
 static bool s_sram_header;
 static uint32_t s_frames;
 static uint32_t s_conv_us;
+static uint32_t s_m68k_us, s_z80_us, s_vdp_us, s_end_us;     /* the last frame's parts */
 static uint32_t s_crc;
 
 static uint32_t be32(const uint8_t *p)
@@ -167,10 +168,30 @@ static bool md_open(const char *path, const char *save_path, char *err, size_t e
     s_back = 0;
     s_ready = 1;
 
-    /* A Genesis cartridge says SEGA at $100 (after a 512-byte header in the interleaved .smd
-       format, where it is split across blocks: let those through) */
-    bool smd = s_rom[1] == 0x03 && s_rom[8] == 0xAA && s_rom[9] == 0xBB;
-    if (!smd && memcmp(s_rom + 0x100, "SEGA", 4) != 0 && memcmp(s_rom + 0x101, "SEGA", 4) != 0) {
+    /* The interleaved .smd layout: a 512-byte header, then 16 KB blocks holding the odd bytes of
+       their part of the ROM, then the even bytes. Made plain here, before anything reads it. */
+    if (s_rom[1] == 0x03 && s_rom[8] == 0xAA && s_rom[9] == 0xBB && (s_rom_size - 512) % 0x4000 == 0) {
+        s_rom_size -= 512;
+        memmove(s_rom, s_rom + 512, s_rom_size);
+        memset(s_rom + s_rom_size, 0, 512);
+        uint8_t *block = malloc(0x4000);
+        if (!block) {
+            snprintf(err, errlen, "Not enough memory");
+            md_close();
+            return false;
+        }
+        for (size_t i = 0; i < s_rom_size; i += 0x4000) {
+            memcpy(block, s_rom + i, 0x4000);
+            for (size_t j = 0; j < 0x2000; j++) {
+                s_rom[i + 2 * j] = block[0x2000 + j];
+                s_rom[i + 2 * j + 1] = block[j];
+            }
+        }
+        free(block);
+    }
+
+    /* A Genesis cartridge says SEGA at $100 */
+    if (memcmp(s_rom + 0x100, "SEGA", 4) != 0 && memcmp(s_rom + 0x101, "SEGA", 4) != 0) {
         snprintf(err, errlen, "Not a Genesis game (no SEGA header)");
         md_close();
         return false;
@@ -179,9 +200,9 @@ static bool md_open(const char *path, const char *save_path, char *err, size_t e
 
     /* Save RAM, from the header before gwenesis byte-swaps the ROM */
     memset(s_sram, 0xFF, SRAM_SIZE);
-    size_t rom_bytes = smd ? s_rom_size - 512 : s_rom_size;
+    size_t rom_bytes = s_rom_size;
     uint32_t start = 0x200000, end = 0x20FFFF;
-    s_sram_header = !smd && s_rom[0x1B0] == 'R' && s_rom[0x1B1] == 'A';
+    s_sram_header = s_rom[0x1B0] == 'R' && s_rom[0x1B1] == 'A';
     if (s_sram_header) {
         uint32_t hs = be32(s_rom + 0x1B4), he = be32(s_rom + 0x1B8);
         if (hs < he && hs >= 0x200000 && he < 0x400000) {
@@ -296,12 +317,21 @@ static void md_run_frame(uint32_t pad, bool draw)
     sn76489_index = 0;
     scan_line = 0;
 
+    int64_t t_m68k = 0, t_z80 = 0, t_vdp = 0;
+    int64_t ta = plus_time_us();
     while (scan_line < lines_per_frame) {
         m68k_run(system_clock + VDP_CYCLES_PER_LINE);
+        int64_t tb = plus_time_us();
         z80_run(system_clock + VDP_CYCLES_PER_LINE);
+        int64_t tc = plus_time_us();
+        t_m68k += tb - ta;
+        t_z80 += tc - tb;
+        ta = tc;
 
         if (draw && scan_line < screen_height) {
             gwenesis_vdp_render_line(scan_line);
+            ta = plus_time_us();
+            t_vdp += ta - tc;
         }
 
         /* the line counter interrupt reloads on these lines */
@@ -345,6 +375,12 @@ static void md_run_frame(uint32_t pad, bool draw)
     m68k_rebase(system_clock);
 
     make_sound();
+    s_m68k_us = (uint32_t)t_m68k;
+    s_z80_us = (uint32_t)t_z80;
+    if (draw) {
+        s_vdp_us = (uint32_t)t_vdp;
+    }
+    s_end_us = (uint32_t)(plus_time_us() - ta);
     s_frames++;
     if (draw) {
         s_ready = s_back;
@@ -455,16 +491,18 @@ static int md_status(char *buf, size_t len)
     if (!s_open) {
         return snprintf(buf, len, "loaded=0");
     }
-    return snprintf(buf, len, "pal=%d h40=%d crc=%08X sram=%d sram_on=%d sram_written=%d frames=%u conv_us=%u%s",
+    return snprintf(buf, len,
+                    "pal=%d h40=%d crc=%08X sram=%d sram_on=%d sram_written=%d frames=%u conv_us=%u m68k_us=%u "
+                    "z80_us=%u vdp_us=%u end_us=%u%s",
                     is_pal(), REG12_MODE_H40 ? 1 : 0, (unsigned)s_crc, s_sram_header ? 1 : 0, gwenesis_sram_on,
-                    gwenesis_sram_written, (unsigned)s_frames, (unsigned)s_conv_us,
-                    s_save_failed ? " save=failed" : "");
+                    gwenesis_sram_written, (unsigned)s_frames, (unsigned)s_conv_us, (unsigned)s_m68k_us,
+                    (unsigned)s_z80_us, (unsigned)s_vdp_us, (unsigned)s_end_us, s_save_failed ? " save=failed" : "");
 }
 
 const plus_core_t core_md = {
     .id = "md",
     .name = "Genesis",
-    .exts = ".md .bin .gen",
+    .exts = ".md .bin .gen .smd",
     .keys = "A (Z), B (X), C (C), Start",
     .buttons = 3,
     .parallel_frame = true,

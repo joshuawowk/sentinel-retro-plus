@@ -574,6 +574,53 @@ static void test_pal(void)
     core->close();
 }
 
+/* The interleaved .smd layout of the battery ROM: the same game, header and picture. */
+static void test_smd(void)
+{
+    char err[200] = "", st[400] = "", plain_crc[16] = "";
+    char p[1024];
+    path(p, sizeof p, "bat.md");
+    FILE *f = fopen(p, "rb");
+    static uint8_t rom[0x10000], smd[512 + 0x10000];
+    size_t n = f ? fread(rom, 1, sizeof rom, f) : 0;
+    if (f) fclose(f);
+    report(n == sizeof rom, "read the battery ROM for the .smd test", "%zu bytes", n);
+    if (n != sizeof rom) {
+        return;
+    }
+    if (open_rom("bat.md", NULL, err, sizeof err)) {
+        core->status(st, sizeof st);
+        const char *c = strstr(st, "crc=");
+        if (c) snprintf(plain_crc, sizeof plain_crc, "%.12s", c);
+        core->close();
+    }
+    memset(smd, 0, 512);
+    smd[0] = sizeof rom / 0x4000;
+    smd[1] = 0x03;
+    smd[8] = 0xAA;
+    smd[9] = 0xBB;
+    for (size_t i = 0; i < sizeof rom; i += 0x4000) {
+        for (size_t j = 0; j < 0x2000; j++) {
+            smd[512 + i + j] = rom[i + 2 * j + 1];              /* odd bytes first */
+            smd[512 + i + 0x2000 + j] = rom[i + 2 * j];         /* then the even ones */
+        }
+    }
+    write_file("bat.smd", smd, sizeof smd);
+    bool ok = open_rom("bat.smd", NULL, err, sizeof err);
+    report(ok, "open the .smd copy", "%s", err);
+    if (!ok) {
+        return;
+    }
+    core->status(st, sizeof st);
+    report(plain_crc[0] && strstr(st, plain_crc), ".smd: same ROM as the plain file (CRC)", "'%s' vs '%s'", st,
+           plain_crc);
+    report(strstr(st, "sram=1 ") != NULL, ".smd: save RAM header read", "'%s'", st);
+    frames(0, 10);
+    scene_t s = {0, 0, {false, false, false}, false, 0xFF, true, false};
+    compare(".smd: every pixel (new save RAM: all eight counter bits)", &s);
+    core->close();
+}
+
 static void test_refusals(void)
 {
     char err[200];
@@ -665,6 +712,7 @@ int main(int argc, char **argv)
     test_plain();
     test_battery();
     test_pal();
+    test_smd();
     test_refusals();
 
     fprintf(out, "%d passed, %d failed\n", n_pass, n_fail);
