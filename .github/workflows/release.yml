@@ -22,7 +22,7 @@ concurrency:
 jobs:
   release:
     name: Release (ESP-IDF v6.1, esp32p4)
-    runs-on: ${{ vars.CI_RUNNER || 't630' }}
+    runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
       NAME: sentinel-retro-plus

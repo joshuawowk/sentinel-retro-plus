@@ -18,8 +18,9 @@ and whoever gives a copy of the app to others must offer them its source code to
 
 Every part is compatible with the GPL version 3. The whole app is distributed under GPL-3.0-or-later
 because ESP-IDF, which every ESP32 app is built with, is under Apache-2.0, which is compatible with
-version 3 of the GPL but not with version 2. The project's own code stays GPL-2.0-or-later so that it
-can also be combined with GPL-2.0-only code in a separate app.
+version 3 of the GPL but not with version 2. For the same reason, code under GPL-2.0-only cannot go
+into the app. The project's own code stays GPL-2.0-or-later so that other projects under either
+version can reuse it.
 
 ## Why some upstream files are not here
 
