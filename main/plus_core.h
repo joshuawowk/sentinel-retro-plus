@@ -74,6 +74,7 @@ extern const plus_core_t core_nes;
 extern const plus_core_t core_sms;
 extern const plus_core_t core_gg;      /* the Master System core with the Game Gear folder */
 extern const plus_core_t core_md;
+extern const plus_core_t core_pce;
 
 /* All cores, NULL-terminated, in menu order. */
 extern const plus_core_t *const plus_cores[];
