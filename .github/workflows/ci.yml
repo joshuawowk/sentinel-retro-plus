@@ -13,7 +13,7 @@ concurrency:
 jobs:
   host:
     name: Host tests
-    runs-on: ${{ vars.CI_RUNNER || 't630' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Cores, CPU and sound chip, with our own test programs
@@ -21,7 +21,7 @@ jobs:
 
   build:
     name: App build (ESP-IDF v6.1, esp32p4)
-    runs-on: ${{ vars.CI_RUNNER || 't630' }}
+    runs-on: ubuntu-latest
     steps:
       # A stopped run's build container can leave root-owned folders, and may still be writing.
       - name: Remove the last run's build folders
@@ -52,7 +52,7 @@ jobs:
 
   build-idf5:
     name: App build (ESP-IDF v5.4.1, esp32p4)
-    runs-on: ${{ vars.CI_RUNNER || 't630' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Remove the last run's build folders
         run: |
