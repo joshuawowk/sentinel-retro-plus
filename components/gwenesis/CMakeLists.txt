@@ -11,3 +11,5 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE RETRO_GO=1)
 target_compile_options(${COMPONENT_LIB} PRIVATE -O3 -fjump-tables -ftree-switch-conversion -Wno-error
                        -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-function
                        -Wno-incompatible-pointer-types)
+# The Z80's big opcode switch: -O2 keeps it a third smaller than -O3, kinder to the code cache.
+set_source_files_properties(src/sound/z80inst.c PROPERTIES COMPILE_OPTIONS "-O2")
