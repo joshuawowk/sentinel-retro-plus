@@ -58,6 +58,10 @@ jobs:
         with:
           images: build/${{ env.NAME }}.bin
           key: ${{ secrets.SENTINEL_APP_SIGNING_KEY_PEM }}
+      - name: Third-party notices
+        uses: joshuawowk/sentinel-components/tools/app-notices@00b46d915fa2f15a7d06aeb075981e2da7606003
+        with:
+          output: build/THIRD-PARTY-NOTICES.md
       - name: Checksums and notes
         run: |
           (cd build && sha256sum "$NAME.bin" "$NAME-merged.bin" > SHA256SUMS.txt && cat SHA256SUMS.txt)
@@ -80,3 +84,4 @@ jobs:
             build/${{ env.NAME }}.bin
             build/${{ env.NAME }}-merged.bin
             build/SHA256SUMS.txt
+            build/THIRD-PARTY-NOTICES.md
