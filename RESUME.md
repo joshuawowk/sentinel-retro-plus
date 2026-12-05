@@ -75,11 +75,10 @@ Watch and PC Engine work. Their own sections say where they stand.
 - Musashi measured slower at -O2 than at -O3. The Z80 core was faster and much smaller at -O2.
 - SNES is not possible: every core that runs on the ESP32-P4 is snes9x, which is non-commercial.
 
-### Open item
+### Runner check (closed)
 
-- The self-hosted runner this repository used while it was private has been removed from the
-  runner host's list. As of 2026-12-05 nobody has confirmed that it is deregistered on GitHub and
-  that its container is gone. Settings > Actions > Runners should list none.
+- The self-hosted runner this repository used while it was private is gone: on 2026-12-05 Josh
+  confirmed that Settings > Actions > Runners lists none.
 
 ## Genesis extras (paused 2026-12-04, not started in code)
 
