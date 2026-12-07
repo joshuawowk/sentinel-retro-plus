@@ -177,9 +177,19 @@ esp_err_t sapp_init(const sapp_info_t *info)
     logring_init();
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_LOGW(TAG, "NVS unreadable (%s); erasing it", esp_err_to_name(err));
-        nvs_flash_erase();
-        err = nvs_flash_init();
+        /* Under a launcher this NVS is shared with the launcher and every app (Wi-Fi passwords,
+         * keys): erase it only when the app runs from the factory partition, flashed on its own.
+         * Otherwise log and run without saved settings. */
+        const esp_partition_t *run = esp_ota_get_running_partition();
+        if (run && run->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY) {
+            ESP_LOGW(TAG, "NVS unreadable (%s); erasing it (flashed on its own)", esp_err_to_name(err));
+            err = nvs_flash_erase();
+            if (err == ESP_OK) {
+                err = nvs_flash_init();
+            }
+        } else {
+            ESP_LOGE(TAG, "NVS unreadable (%s); not erasing the shared NVS", esp_err_to_name(err));
+        }
     }
     if (err == ESP_OK) {
         err = cfg_init();
