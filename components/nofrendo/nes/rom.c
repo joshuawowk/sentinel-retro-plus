@@ -106,6 +106,17 @@ rom_t *rom_loadmem(uint8 *data, size_t size)
 
       size_t data_offset = rom.trainer ? 0x210 : 0x010;
 
+      // Retro Plus: refuse a file that is shorter than its header says, before anything reads it
+      // (the CRC below would otherwise run over about 4 GB when size < data_offset, and the
+      // mappers would read past the end of the file's buffer).
+      size_t expected_size = data_offset + (rom.prg_rom_banks * ROM_PRG_BANK_SIZE) + (rom.chr_rom_banks * ROM_CHR_BANK_SIZE);
+      if (size < expected_size)
+      {
+         MESSAGE_ERROR("ROM: Expected rom size to be at least %d bytes, got %d.\n", (int)expected_size, (int)size);
+         rom = (rom_t){0};
+         return NULL;
+      }
+
       rom.checksum = CRC32(0, rom.data_ptr + data_offset, rom.data_len - data_offset);
 
       const db_game_t *entry = games_database;
@@ -157,13 +168,6 @@ rom_t *rom_loadmem(uint8 *data, size_t size)
       else
       {
          MESSAGE_INFO("ROM: Game not found in database.\n");
-      }
-
-      size_t expected_size = data_offset + (rom.prg_rom_banks * ROM_PRG_BANK_SIZE) + (rom.chr_rom_banks * ROM_CHR_BANK_SIZE);
-      if (size < expected_size)
-      {
-         MESSAGE_ERROR("ROM: Expected rom size to be at least %d bytes, got %d.\n", expected_size, size);
-         // return NULL;
       }
 
       rom.prg_rom = data + data_offset;
