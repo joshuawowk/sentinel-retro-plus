@@ -413,6 +413,35 @@ static void test_refusals(void)
     report(!ok && strstr(err, "mapper"), "unsupported mapper 8 is refused with the mapper message", "ok=%d '%s'", ok,
            err);
 
+    /* a header that promises more than the file holds is refused (C9 review, 2026-12-07): with the
+       trainer flag and a file under 0x210 bytes the checksum used to run over about 4 GB; without
+       the flag the mappers read past the end of the file's buffer */
+    rom[6] = 0x00;                      /* mapper 0 again, no trainer */
+    rom[7] = 0;
+    write_file("short.nes", rom, sizeof rom - 1);
+    err[0] = 0;
+    ok = open_rom("short.nes", NULL, err, sizeof err);
+    report(!ok && strstr(err, "Not a NES game"), "a ROM one byte short of its header's size is refused",
+           "ok=%d '%s'", ok, err);
+
+    write_file("cut.nes", rom, 1024);
+    err[0] = 0;
+    ok = open_rom("cut.nes", NULL, err, sizeof err);
+    report(!ok && strstr(err, "Not a NES game"), "a ROM cut to 1 KB is refused", "ok=%d '%s'", ok, err);
+
+    rom[6] |= 0x04;                     /* trainer flag */
+    write_file("trainer_short.nes", rom, 0x100);
+    err[0] = 0;
+    ok = open_rom("trainer_short.nes", NULL, err, sizeof err);
+    report(!ok && strstr(err, "Not a NES game"), "trainer flag and a file under 0x210 bytes is refused",
+           "ok=%d '%s'", ok, err);
+
+    write_file("trainer_16.nes", rom, 16);
+    err[0] = 0;
+    ok = open_rom("trainer_16.nes", NULL, err, sizeof err);
+    report(!ok && strstr(err, "Not a NES game"), "trainer flag and a header-only file is refused", "ok=%d '%s'", ok,
+           err);
+
     /* the core is usable again after refusals, and open/close repeats */
     for (int i = 0; i < 3; i++) {
         ok = open_rom("plain.nes", NULL, err, sizeof err);
