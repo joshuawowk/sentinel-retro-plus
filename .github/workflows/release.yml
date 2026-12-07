@@ -64,7 +64,7 @@ jobs:
           output: build/THIRD-PARTY-NOTICES.md
       - name: Checksums and notes
         run: |
-          (cd build && sha256sum "$NAME.bin" "$NAME-merged.bin" > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          (cd build && sha256sum "$NAME.bin" "$NAME-merged.bin" "$NAME.elf" > SHA256SUMS.txt && cat SHA256SUMS.txt)
           git fetch -q origin main
           if git cat-file -e "origin/main:docs/releases/$TAG.md" 2>/dev/null; then
             # The notes link to other files relative to docs/releases/; on the release page those
@@ -83,5 +83,6 @@ jobs:
           files: |
             build/${{ env.NAME }}.bin
             build/${{ env.NAME }}-merged.bin
+            build/${{ env.NAME }}.elf
             build/SHA256SUMS.txt
             build/THIRD-PARTY-NOTICES.md
