@@ -357,8 +357,8 @@ static void ring(const canvas_t *c, const circle_t *ci, uint16_t color)
 
 static void button_rect(const canvas_t *c, const int r[4], const char *label)
 {
-    draw_frame(c, r[0], r[1], r[2], r[3], 3, C_DIM);
-    draw_text_centered(c, r[0] + r[2] / 2, r[1] + (r[3] - 16) / 2, 2, C_GREY, label);
+    draw_frame(c, r[0], r[1], r[2], r[3], 3, GFX565_EDGE);
+    draw_text_centered(c, r[0] + r[2] / 2, r[1] + (r[3] - 16) / 2, 2, GFX565_MUTED, label);
 }
 
 static int s_buttons = 2;
@@ -409,21 +409,21 @@ void input_draw_controls(uint16_t *px, const int pic[4])
     memcpy(s_ctl.menu, menu, sizeof(menu));
     s_ctl.valid = true;
 
-    ring(&c, &s_ctl.dpad, C_DIM);
+    ring(&c, &s_ctl.dpad, GFX565_EDGE);
     int d = s_ctl.dpad.r * 6 / 10;
-    draw_text_centered(&c, s_ctl.dpad.x, s_ctl.dpad.y - d - 8, 2, C_GREY, "^");
-    draw_text_centered(&c, s_ctl.dpad.x, s_ctl.dpad.y + d - 8, 2, C_GREY, "v");
-    draw_text_centered(&c, s_ctl.dpad.x - d, s_ctl.dpad.y - 8, 2, C_GREY, "<");
-    draw_text_centered(&c, s_ctl.dpad.x + d, s_ctl.dpad.y - 8, 2, C_GREY, ">");
+    draw_text_centered(&c, s_ctl.dpad.x, s_ctl.dpad.y - d - 8, 2, GFX565_MUTED, "^");
+    draw_text_centered(&c, s_ctl.dpad.x, s_ctl.dpad.y + d - 8, 2, GFX565_MUTED, "v");
+    draw_text_centered(&c, s_ctl.dpad.x - d, s_ctl.dpad.y - 8, 2, GFX565_MUTED, "<");
+    draw_text_centered(&c, s_ctl.dpad.x + d, s_ctl.dpad.y - 8, 2, GFX565_MUTED, ">");
     /* With three buttons the labels are the Genesis pad's: A, B, C from the left */
     bool three = s_ctl.c.r > 0;
-    ring(&c, &s_ctl.a, C_DIM);
-    draw_text_centered(&c, s_ctl.a.x, s_ctl.a.y - 12, 3, C_GREY, three ? "B" : "A");
-    ring(&c, &s_ctl.b, C_DIM);
-    draw_text_centered(&c, s_ctl.b.x, s_ctl.b.y - 12, 3, C_GREY, three ? "A" : "B");
+    ring(&c, &s_ctl.a, GFX565_EDGE);
+    draw_text_centered(&c, s_ctl.a.x, s_ctl.a.y - 12, 3, GFX565_MUTED, three ? "B" : "A");
+    ring(&c, &s_ctl.b, GFX565_EDGE);
+    draw_text_centered(&c, s_ctl.b.x, s_ctl.b.y - 12, 3, GFX565_MUTED, three ? "A" : "B");
     if (three) {
-        ring(&c, &s_ctl.c, C_DIM);
-        draw_text_centered(&c, s_ctl.c.x, s_ctl.c.y - 12, 3, C_GREY, "C");
+        ring(&c, &s_ctl.c, GFX565_EDGE);
+        draw_text_centered(&c, s_ctl.c.x, s_ctl.c.y - 12, 3, GFX565_MUTED, "C");
     }
     button_rect(&c, s_ctl.start, "START");
     button_rect(&c, s_ctl.select, "SELECT");

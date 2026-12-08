@@ -22,10 +22,19 @@
 #include "sapp.h"
 #include "video.h"
 
-#define ROW_H    56
-#define LIST_Y   110
-#define LIST_X   80
-#define ROWS     ((VIDEO_H - LIST_Y - 70) / ROW_H)
+/*
+ * Layout, from the design guide's screen frame (docs/design/ui.md): the header is 72 px high with
+ * its button at y 16..72; the body runs from y 88 to y 704 with 24 px at each side; the hint (the
+ * status line) is the last line, ending at y 704.
+ */
+#define MARGIN   24
+#define HEAD_H   72
+#define BTN_Y    16
+#define BTN_H    56
+#define LIST_Y   88
+#define ROW_H    51                     /* a row; rows are ROW_STEP apart */
+#define ROW_STEP 59
+#define ROWS     10
 #define MAX_GAMES 1000
 
 static canvas_t s_c;
@@ -33,22 +42,40 @@ static canvas_t s_c;
 typedef struct {
     const char *title;
     const char *hint;
+    const char *back;           /* the header button ("Exit", "< Back"), or NULL for none */
     int count;
     const char *(*label)(int i, char *buf, size_t len);
     const char *(*detail)(int i, char *buf, size_t len);    /* right-hand column, may be NULL */
 } list_t;
 
-static void begin(const char *title)
+/* The header button's rectangle (right-aligned, ending at the right margin). */
+static void back_rect(const char *label, int r[4])
 {
-    s_c = (canvas_t){.px = video_canvas(), .w = VIDEO_W, .h = VIDEO_H};
-    draw_rect(&s_c, 0, 0, VIDEO_W, VIDEO_H, C_BLACK);
-    draw_rect(&s_c, 0, 0, VIDEO_W, 84, C_PANEL);
-    draw_text(&s_c, 40, 26, 4, C_ACCENT, title);
+    int w = draw_text_width(3, label) + 2 * 26;
+    r[0] = VIDEO_W - MARGIN - w;
+    r[1] = BTN_Y;
+    r[2] = w;
+    r[3] = BTN_H;
 }
 
+/* A screen: background, the title at x 24 in 32 px, and the way out as a button when there is one. */
+static void begin(const char *title, const char *back)
+{
+    s_c = (canvas_t){.px = video_canvas(), .w = VIDEO_W, .h = VIDEO_H};
+    draw_rect(&s_c, 0, 0, VIDEO_W, VIDEO_H, GFX565_BG);
+    draw_text(&s_c, MARGIN, BTN_Y + (BTN_H - 32) / 2, 4, GFX565_TEXT, title);
+    if (back) {
+        int r[4];
+        back_rect(back, r);
+        draw_round_rect(&s_c, r[0], r[1], r[2], r[3], 12, GFX565_CARD_HI);
+        draw_text(&s_c, r[0] + 26, r[1] + (r[3] - 24) / 2, 3, GFX565_TEXT, back);
+    }
+}
+
+/* The status line: the keys, right-aligned, the last line of the screen. */
 static void footer(const char *hint)
 {
-    draw_text(&s_c, 40, VIDEO_H - 44, 2, C_GREY, hint);
+    draw_text(&s_c, VIDEO_W - MARGIN - draw_text_width(2, hint), VIDEO_H - 16 - 16, 2, GFX565_MUTED, hint);
 }
 
 /* Draw a list and handle one event; returns the row chosen, -1 to go back, -2 for nothing yet. */
@@ -70,27 +97,34 @@ static int list_step(const list_t *l, int *sel, int *top, const char *screen)
     g_app.sel = *sel;
     g_app.count = l->count;
 
-    begin(l->title);
+    begin(l->title, l->back);
     char buf[160], dbuf[64];
+    bool scroll = l->count > ROWS;
+    int rx = VIDEO_W - MARGIN - (scroll ? 22 : 0);      /* the rows' right edge; a scrollbar needs 22 */
     for (int r = 0; r < ROWS && *top + r < l->count; r++) {
-        int i = *top + r, y = LIST_Y + r * ROW_H;
-        if (i == *sel) {
-            draw_rect(&s_c, LIST_X - 20, y - 4, VIDEO_W - 2 * (LIST_X - 20), ROW_H - 8, C_SEL);
-        }
+        int i = *top + r, y = LIST_Y + r * ROW_STEP;
+        bool on = i == *sel;
+        draw_round_rect(&s_c, MARGIN, y, rx - MARGIN, ROW_H, 12, on ? GFX565_ACCENT : GFX565_CARD_HI);
+        uint16_t fg = on ? GFX565_ACCENT_FG : GFX565_TEXT;
         int dw = 0;
         if (l->detail) {
             const char *d = l->detail(i, dbuf, sizeof(dbuf));
             dw = draw_text_width(3, d);
-            draw_text(&s_c, VIDEO_W - LIST_X - dw, y + 8, 3, C_GREY, d);
+            draw_text(&s_c, rx - MARGIN - dw, y + (ROW_H - 24) / 2, 3, on ? GFX565_ACCENT_FG : GFX565_MUTED, d);
         }
-        draw_text_fit(&s_c, LIST_X, y + 8, 3, C_WHITE, l->label(i, buf, sizeof(buf)),
-                      VIDEO_W - 2 * LIST_X - dw - 24);
+        draw_text_fit(&s_c, 2 * MARGIN, y + (ROW_H - 24) / 2, 3, fg, l->label(i, buf, sizeof(buf)),
+                      rx - 3 * MARGIN - dw - 24);
     }
-    if (*top > 0) {
-        draw_text(&s_c, VIDEO_W - 60, LIST_Y - 24, 2, C_GREY, "^");
-    }
-    if (*top + ROWS < l->count) {
-        draw_text(&s_c, VIDEO_W - 60, LIST_Y + ROWS * ROW_H - 12, 2, C_GREY, "v");
+    if (scroll) {
+        /* a scrollbar: track LINE, thumb amber (the guide's bar) */
+        int ty = LIST_Y, th = ROWS * ROW_STEP - (ROW_STEP - ROW_H);
+        int bh = th * ROWS / l->count;
+        if (bh < 32) {
+            bh = 32;
+        }
+        int by = ty + (th - bh) * *top / (l->count - ROWS);
+        draw_round_rect(&s_c, VIDEO_W - MARGIN - 6, ty, 6, th, 3, GFX565_LINE);
+        draw_round_rect(&s_c, VIDEO_W - MARGIN - 6, by, 6, bh, 3, GFX565_ACCENT);
     }
     footer(l->hint);
     video_present_canvas();
@@ -105,12 +139,16 @@ static int list_step(const list_t *l, int *sel, int *top, const char *screen)
     case NAV_OK: return *sel;
     case NAV_BACK: return -1;
     case NAV_TAP:
-        if (ev.y < 84 && ev.x < 400) {
-            return -1;                  /* the title bar's left part goes back */
+        if (l->back) {
+            int r[4];
+            back_rect(l->back, r);
+            if (ev.x >= r[0] && ev.x < r[0] + r[2] && ev.y >= r[1] && ev.y < r[1] + r[3]) {
+                return -1;              /* the header button */
+            }
         }
-        if (ev.y >= LIST_Y - 4) {
-            int i = *top + (ev.y - (LIST_Y - 4)) / ROW_H;
-            if (i < l->count && (ev.y - (LIST_Y - 4)) / ROW_H < ROWS) {
+        if (ev.y >= LIST_Y) {
+            int i = *top + (ev.y - LIST_Y) / ROW_STEP;
+            if (i < l->count && (ev.y - LIST_Y) / ROW_STEP < ROWS) {
                 *sel = i;
                 return i;
             }
@@ -118,15 +156,15 @@ static int list_step(const list_t *l, int *sel, int *top, const char *screen)
         break;
     case NAV_DRAG:
         drag_acc += ev.dy;
-        while (drag_acc <= -ROW_H && *top + ROWS < l->count) {
-            drag_acc += ROW_H;
+        while (drag_acc <= -ROW_STEP && *top + ROWS < l->count) {
+            drag_acc += ROW_STEP;
             (*top)++;
             if (*sel < *top) {
                 *sel = *top;
             }
         }
-        while (drag_acc >= ROW_H && *top > 0) {
-            drag_acc -= ROW_H;
+        while (drag_acc >= ROW_STEP && *top > 0) {
+            drag_acc -= ROW_STEP;
             (*top)--;
             if (*sel >= *top + ROWS) {
                 *sel = *top + ROWS - 1;
@@ -144,30 +182,46 @@ void ui_message(const char *title, const char *text)
 {
     snprintf(g_app.message, sizeof(g_app.message), "%s", text);
     snprintf(g_app.screen, sizeof(g_app.screen), "message");
-    begin(title);
-    /* Wrap at word boundaries, 40 characters a line at scale 3 */
+    s_c = (canvas_t){.px = video_canvas(), .w = VIDEO_W, .h = VIDEO_H};
+    draw_rect(&s_c, 0, 0, VIDEO_W, VIDEO_H, GFX565_BG);
+    /* A dialog: a centred card, 960 px wide, as high as its text. The body wraps at word
+     * boundaries, 37 characters a line at 24 px. */
+    enum { CARD_W = 960, COLS = 37, MAX_LINES = 8 };
+    int start[MAX_LINES], len[MAX_LINES], nl = 0;
     const char *p = text;
-    int y = 160;
-    while (*p && y < VIDEO_H - 120) {
+    while (*p && nl < MAX_LINES) {
         int n = (int)strlen(p), cut = n;
-        if (n > 40) {
-            cut = 40;
+        if (n > COLS) {
+            cut = COLS;
             while (cut > 0 && p[cut] != ' ') {
                 cut--;
             }
             if (cut == 0) {
-                cut = 40;
+                cut = COLS;
             }
         }
-        char line[48];
-        snprintf(line, sizeof(line), "%.*s", cut, p);
-        draw_text(&s_c, 80, y, 3, C_WHITE, line);
-        y += 40;
+        start[nl] = (int)(p - text);
+        len[nl++] = cut;
         p += cut;
         while (*p == ' ') {
             p++;
         }
     }
+    int btn_w = draw_text_width(3, "OK") + 2 * 26;
+    int card_h = 24 + 24 + 24 + nl * 34 + 24 + BTN_H + 24;
+    int cx = (VIDEO_W - CARD_W) / 2, cy = (VIDEO_H - card_h) / 2;
+    draw_card(&s_c, cx, cy, CARD_W, card_h, 20, GFX565_CARD, GFX565_LINE);
+    draw_text_fit(&s_c, cx + MARGIN, cy + 24, 3, GFX565_TEXT, title, CARD_W - 2 * MARGIN);
+    int y = cy + 24 + 24 + 24;
+    for (int i = 0; i < nl; i++) {
+        char line[COLS + 8];
+        snprintf(line, sizeof(line), "%.*s", len[i], text + start[i]);
+        draw_text(&s_c, cx + MARGIN, y, 3, GFX565_MUTED, line);
+        y += 34;
+    }
+    int by = cy + card_h - 24 - BTN_H;
+    draw_round_rect(&s_c, cx + CARD_W - MARGIN - btn_w, by, btn_w, BTN_H, 12, GFX565_ACCENT);
+    draw_text(&s_c, cx + CARD_W - MARGIN - btn_w + 26, by + (BTN_H - 24) / 2, 3, GFX565_ACCENT_FG, "OK");
     footer("Enter, Esc or tap: OK");
     video_present_canvas();
     for (;;) {
@@ -200,7 +254,8 @@ static const char *pause_label(int i, char *buf, size_t len)
 
 pause_choice_t ui_pause_menu(const plus_core_t *core)
 {
-    list_t l = {.title = core->name, .hint = "Enter: choose   Esc: resume", .count = 3, .label = pause_label};
+    list_t l = {.title = core->name, .hint = "Enter: choose   Esc: resume", .back = NULL, .count = 3,
+                .label = pause_label};   /* no header button: the Resume row is the way back */
     int sel = 0, top = 0;
     for (;;) {
         char path[APP_PATH_MAX];
@@ -332,8 +387,8 @@ static void games_screen(const plus_core_t *core)
             ui_message(core->name, empty);
             return;
         }
-        list_t l = {.title = title, .hint = "Arrows: choose   Enter: play   Esc: back", .count = s_ngames,
-                    .label = game_label};
+        list_t l = {.title = title, .hint = "Arrows: choose   Enter: play   Esc: back", .back = "< Back",
+                    .count = s_ngames, .label = game_label};
         int c;
         for (;;) {
             char path[APP_PATH_MAX];
@@ -367,7 +422,9 @@ static void games_screen(const plus_core_t *core)
 static void about_screen(void)
 {
     snprintf(g_app.screen, sizeof(g_app.screen), "about");
-    begin("About Retro Plus");
+    begin("About Retro Plus", "< Back");
+    draw_card(&s_c, MARGIN, LIST_Y, VIDEO_W - 2 * MARGIN, VIDEO_H - 16 - 16 - 16 - LIST_Y, 16, GFX565_CARD,
+              GFX565_LINE);
     static const char *const lines[] = {
         "Free software under the GNU General Public License, version 3",
         "or later. You may share and change it under those terms.",
@@ -385,14 +442,14 @@ static void about_screen(void)
         "",
         "No games are included. Play only games you own.",
     };
-    int y = 110;
+    int y = LIST_Y + MARGIN;
     for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
-        draw_text(&s_c, 60, y, 2, i < 3 ? C_WHITE : C_GREY, lines[i]);
+        draw_text(&s_c, 2 * MARGIN, y, 2, i < 3 ? GFX565_TEXT : GFX565_MUTED, lines[i]);
         y += 30;
     }
     char ver[64];
     snprintf(ver, sizeof(ver), "Version %s", esp_app_get_description()->version);
-    draw_text(&s_c, 60, y + 10, 2, C_GREY, ver);
+    draw_text(&s_c, 2 * MARGIN, y + 10, 2, GFX565_MUTED, ver);
     footer("Enter, Esc or tap: back");
     video_present_canvas();
     for (;;) {
@@ -419,7 +476,8 @@ static const char *home_label(int i, char *buf, size_t len)
     if (i < s_ncores) {
         return plus_cores[i]->name;
     }
-    snprintf(buf, len, "%s", i == s_ncores ? "About" : "Back to the launcher");
+    (void)i;
+    snprintf(buf, len, "About");
     return buf;
 }
 
@@ -494,21 +552,24 @@ void ui_run(void)
             }
             rescan = false;
         }
-        list_t l = {.title = "Retro Plus", .hint = "Arrows: choose   Enter: open", .count = s_ncores + 2,
-                    .label = home_label, .detail = home_detail};
+        list_t l = {.title = "Retro Plus", .hint = "Arrows: choose   Enter: open   Esc: exit", .back = "Exit",
+                    .count = s_ncores + 1, .label = home_label, .detail = home_detail};
         int c = list_step(&l, &sel, &top, "home");
-        if (c < 0) {
+        if (c == -2) {
+            continue;
+        }
+        if (c == -1) {
+            /* Exit in the header, or Esc: back to the launcher (this was the list's last row) */
+            board_backlight(0);
+            sapp_return_to_launcher();
             continue;
         }
         if (c < s_ncores) {
             games_screen(plus_cores[c]);
             free_games();
             rescan = true;
-        } else if (c == s_ncores) {
-            about_screen();
         } else {
-            board_backlight(0);
-            sapp_return_to_launcher();
+            about_screen();
         }
     }
 }

@@ -31,6 +31,8 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 # Long file names (the SD card is mounted with exFAT enabled, which needs them)
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
+# File names on the card are UTF-8, as on a PC (the menus' font is ASCII, so such names show as ?)
+CONFIG_FATFS_API_ENCODING_UTF_8=y
 CONFIG_FATFS_VFS_FSTAT_BLKSIZE=4096
 
 # Keep the panel's frame-done interrupt running while flash is written
