@@ -12,6 +12,7 @@
  *   plus nav <up|down|left|right|ok|back>   a menu key
  *   plus tap <x> <y> [ms]       touch a point (landscape coordinates)
  *   plus rawkey <row> <col> <ms|down|up>  a Tab5 Keyboard key by its matrix place (games)
+ *   kbd key <usage>             a menu key by USB HID usage (0x29 Esc); menu screens only
  *   plus controls               where the touch controls are
  *   plus volume [0-100]
  *   plus pic                    checksum of the next picture shown
@@ -290,9 +291,26 @@ static void cmd_shot(int argc, char **argv)
     console_ok("shot %dx%d", BOARD_LCD_W, BOARD_LCD_H);
 }
 
+/* kbd key <usage>: the same console command the other apps have, for the bench's Esc checks. Menu screens only:
+ * a game reads the matrix directly (plus rawkey). */
+static void cmd_kbd(int argc, char **argv)
+{
+    if (argc > 2 && strcmp(argv[1], "key") == 0) {
+        long u = strtol(argv[2], NULL, 0);
+        if (u > 0 && u < 256 && input_inject_usage((uint8_t)u)) {
+            console_ok("key 0x%02lx", u);
+        } else {
+            console_err("kbd key: a menu key (0x28 Enter, 0x29 Esc, 0x2a Backspace, 0x2c Space, 0x4f-0x52 arrows)");
+        }
+    } else {
+        console_err("usage: kbd key <usage>");
+    }
+}
+
 void cmds_register(void)
 {
     console_register("shot", "shot: the panel's picture (for sappctl.py shot)", cmd_shot);
+    console_register("kbd", "kbd key <usage>: a menu key (Esc is 0x29), for the device tests", cmd_kbd);
     console_register("plus", "plus status|perf|open|quit|reset|menu|home|pad|nav|tap|rawkey|controls|volume|pic|file: Retro Plus",
                      cmd_plus);
 }

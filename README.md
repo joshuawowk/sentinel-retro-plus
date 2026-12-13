@@ -22,7 +22,7 @@ No games, BIOS files or other copyrighted game data are included. Play only game
 - Pick a system, then a game. Battery saves are kept in `saves/` next to the games, written when
   the game is paused or left.
 - **Tab5 Keyboard:** arrows are the d-pad, X (or K) is A, Z (or J) is B, Enter is Start, Space is
-  Select, Esc opens the pause menu. Keys held together all count. In the menus: arrows, Enter, Esc.
+  Select, Esc opens the pause menu. Keys held together all count. In the menus: arrows, Enter, Esc (Esc on the first screen leaves for the launcher).
 - **Touch:** a d-pad on the left, A and B on the right, Start and Select below them, Menu at the top
   left. Several fingers at once work.
 - Master System: Start is the console's Pause button, Select its Reset button. Button 1 is B,

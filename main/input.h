@@ -46,6 +46,7 @@ void input_draw_controls(uint16_t *canvas, const int pic[4]);
 /* Tests: hold buttons for ms; inject a menu event; touch a logical point for ms. */
 void input_inject_pad(uint32_t bits, int ms);
 void input_inject_nav(nav_kind_t kind);
+bool input_inject_usage(uint8_t usage);   /* a menu key by USB HID usage (console `kbd key`); false when it has no menu meaning */
 void input_inject_touch(int x, int y, int ms);
 uint32_t input_last_pad(void);
 uint32_t input_last_keys(void);     /* the part of it from keyboard keys */
