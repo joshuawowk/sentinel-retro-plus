@@ -52,7 +52,7 @@ typedef struct {
  * own text in font8x8, which has no house, so the icon is drawn from rectangles. */
 #define RETURN_LABEL "Return to Sentinel"
 #define HOUSE_W 26
-#define HOUSE_GAP 12
+#define HOUSE_GAP 16
 
 static bool has_house(const char *label)
 {
@@ -63,7 +63,7 @@ static bool has_house(const char *label)
 static void draw_house(int x, int y, uint16_t fg, uint16_t bg)
 {
     for (int i = 0; i < 6; i++) {                       /* roof: bars 2 px high, 4 px wider each step */
-        int w = 8 + i * 4;
+        int w = 6 + i * 4;
         draw_rect(&s_c, x + (HOUSE_W - w) / 2, y + i * 2, w, 2, fg);
     }
     draw_rect(&s_c, x, y + 12, HOUSE_W, 2, fg);         /* eaves */
@@ -580,7 +580,7 @@ void ui_run(void)
             }
             rescan = false;
         }
-        list_t l = {.title = "Retro Plus", .hint = "Arrows: choose   Enter: open   Esc: exit", .back = RETURN_LABEL,
+        list_t l = {.title = "Retro Plus", .hint = "Arrows: choose   Enter: open   Esc: Return to Sentinel", .back = RETURN_LABEL,
                     .count = s_ncores + 1, .label = home_label, .detail = home_detail};
         int c = list_step(&l, &sel, &top, "home");
         if (c == -2) {
