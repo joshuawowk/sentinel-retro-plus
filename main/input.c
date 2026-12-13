@@ -138,6 +138,17 @@ static nav_kind_t nav_of_usage(uint8_t u)
     }
 }
 
+/* Test path: a keyboard key by its USB HID usage, through the same key-to-menu mapping a real key uses. */
+bool input_inject_usage(uint8_t usage)
+{
+    nav_kind_t kind = nav_of_usage(usage);
+    if (kind == NAV_NONE) {
+        return false;
+    }
+    input_inject_nav(kind);
+    return true;
+}
+
 nav_t input_nav(int wait_ms)
 {
     static bool down;
