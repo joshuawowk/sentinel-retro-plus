@@ -42,16 +42,39 @@ static canvas_t s_c;
 typedef struct {
     const char *title;
     const char *hint;
-    const char *back;           /* the header button ("Exit", "< Back"), or NULL for none */
+    const char *back;           /* the header button (RETURN_LABEL, "< Back"), or NULL for none */
     int count;
     const char *(*label)(int i, char *buf, size_t len);
     const char *(*detail)(int i, char *buf, size_t len);    /* right-hand column, may be NULL */
 } list_t;
 
+/* The first screen's way out (the shared rule: a house icon and "Return to Sentinel"). The menus draw their
+ * own text in font8x8, which has no house, so the icon is drawn from rectangles. */
+#define RETURN_LABEL "Return to Sentinel"
+#define HOUSE_W 26
+#define HOUSE_GAP 12
+
+static bool has_house(const char *label)
+{
+    return strcmp(label, RETURN_LABEL) == 0;
+}
+
+/* A 26 x 22 house at (x, y): the roof in stepped bars, the walls, the door cut out in the button's colour. */
+static void draw_house(int x, int y, uint16_t fg, uint16_t bg)
+{
+    for (int i = 0; i < 6; i++) {                       /* roof: bars 2 px high, 4 px wider each step */
+        int w = 8 + i * 4;
+        draw_rect(&s_c, x + (HOUSE_W - w) / 2, y + i * 2, w, 2, fg);
+    }
+    draw_rect(&s_c, x, y + 12, HOUSE_W, 2, fg);         /* eaves */
+    draw_rect(&s_c, x + 3, y + 14, HOUSE_W - 6, 8, fg); /* walls */
+    draw_rect(&s_c, x + (HOUSE_W - 6) / 2, y + 15, 6, 7, bg);   /* door */
+}
+
 /* The header button's rectangle (right-aligned, ending at the right margin). */
 static void back_rect(const char *label, int r[4])
 {
-    int w = draw_text_width(3, label) + 2 * 26;
+    int w = draw_text_width(3, label) + 2 * 26 + (has_house(label) ? HOUSE_W + HOUSE_GAP : 0);
     r[0] = VIDEO_W - MARGIN - w;
     r[1] = BTN_Y;
     r[2] = w;
@@ -68,7 +91,12 @@ static void begin(const char *title, const char *back)
         int r[4];
         back_rect(back, r);
         draw_round_rect(&s_c, r[0], r[1], r[2], r[3], 12, GFX565_CARD_HI);
-        draw_text(&s_c, r[0] + 26, r[1] + (r[3] - 24) / 2, 3, GFX565_TEXT, back);
+        int tx = r[0] + 26;
+        if (has_house(back)) {
+            draw_house(tx, r[1] + (r[3] - 22) / 2, GFX565_TEXT, GFX565_CARD_HI);
+            tx += HOUSE_W + HOUSE_GAP;
+        }
+        draw_text(&s_c, tx, r[1] + (r[3] - 24) / 2, 3, GFX565_TEXT, back);
     }
 }
 
@@ -552,14 +580,14 @@ void ui_run(void)
             }
             rescan = false;
         }
-        list_t l = {.title = "Retro Plus", .hint = "Arrows: choose   Enter: open   Esc: exit", .back = "Exit",
+        list_t l = {.title = "Retro Plus", .hint = "Arrows: choose   Enter: open   Esc: exit", .back = RETURN_LABEL,
                     .count = s_ncores + 1, .label = home_label, .detail = home_detail};
         int c = list_step(&l, &sel, &top, "home");
         if (c == -2) {
             continue;
         }
         if (c == -1) {
-            /* Exit in the header, or Esc: back to the launcher (this was the list's last row) */
+            /* Return to Sentinel in the header, or Esc: back to the launcher (this was the list's last row) */
             board_backlight(0);
             sapp_return_to_launcher();
             continue;
