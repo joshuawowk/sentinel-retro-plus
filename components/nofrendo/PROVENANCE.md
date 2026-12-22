@@ -3,7 +3,7 @@
 nofrendo by Matthew Conte, with changes by Neil Stevens and others (see `CREDITS`), as changed
 for retro-go by Alex Duchesne. Taken from retro-go (https://github.com/ducalex/retro-go), commit
 `4ced120` (`retro-core/components/nofrendo`), on 2026-12-04. License: GNU Library General Public
-License, version 2 (`COPYING`). Section 3 of that license lets a copy be used under the GNU
+License, version 2 (`COPYING.LIB`; `COPYING` is the GNU General Public License, version 2). Section 3 of that license lets a copy be used under the GNU
 General Public License (version 2 or a later one) instead, which is how it can be part of Retro
 Plus: the app as a whole is under GPL-3.0-or-later, and its complete source code is published with
 it (see `LICENSING.md` at the top of the repository).
