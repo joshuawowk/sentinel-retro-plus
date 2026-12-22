@@ -15,7 +15,7 @@ jobs:
     name: Host tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Cores, CPU and sound chip, with our own test programs
         run: bash tests/host/run.sh
 
@@ -28,11 +28,11 @@ jobs:
         run: |
           for i in $(seq 1 36); do sudo rm -rf build build-idf5 && exit 0; sleep 10; done
           exit 1
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0 # the app's version comes from git describe
       - name: Build both images
-        uses: espressif/esp-idf-ci-action@v1
+        uses: espressif/esp-idf-ci-action@e6f5c74232b1ccd4c97ed641f1e48553853f1fd5 # v1.2.0
         with:
           esp_idf_version: v6.1
           target: esp32p4
@@ -42,7 +42,7 @@ jobs:
         run: sudo chown -R "$(id -u):$(id -g)" build || true
       - name: Fits Sentinel's room for apps
         run: python3 tools/check_size.py .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sentinel-retro-plus
           path: |
@@ -58,11 +58,11 @@ jobs:
         run: |
           for i in $(seq 1 36); do sudo rm -rf build build-idf5 && exit 0; sleep 10; done
           exit 1
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - name: Build
-        uses: espressif/esp-idf-ci-action@v1
+        uses: espressif/esp-idf-ci-action@e6f5c74232b1ccd4c97ed641f1e48553853f1fd5 # v1.2.0
         with:
           esp_idf_version: v5.4.1
           target: esp32p4
