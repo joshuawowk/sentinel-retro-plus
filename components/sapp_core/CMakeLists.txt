@@ -1,4 +1,4 @@
-idf_component_register(SRCS "sapp.c" "console.c" "settings.c" "crashlog.c" "sn_logring.c" "cmds_core.c" "auth.c" "sdcfg.c" "app_info.c"
+idf_component_register(SRCS "sapp.c" "console.c" "settings.c" "crashlog.c" "sn_logring.c" "cmds_core.c" "auth.c" "sdcfg.c" "app_info.c" "sentinel_leave.c"
                        INCLUDE_DIRS "include"
                        REQUIRES esp_system
                        PRIV_REQUIRES nvs_flash esp_partition spi_flash esp_driver_usb_serial_jtag esp_timer
@@ -6,6 +6,8 @@ idf_component_register(SRCS "sapp.c" "console.c" "settings.c" "crashlog.c" "sn_l
 
 # Record the panic reason and PC in the RTC crash block before ESP-IDF's handler resets.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
+# The way back to the launcher ends in a core reset of the app's own (sentinel_leave.c).
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_restart_noos")
 
 # Sentinel app information (app_info.c): the asset defaults to "<project name>.bin" (a string
 # literal is needed, so it is chosen here), and the linker must keep the struct although
