@@ -11,3 +11,6 @@ Changes here since the copy:
   flashed on its own. Under a launcher the NVS is shared with the launcher and other apps, so
   the app logs an error and runs without saved settings. This follows later versions of
   sentinel-components, which never erase it.
+- `sapp_return_to_launcher()` ends in `sentinel_leave()` (`sentinel_leave.c`, new, MIT): under Sentinel the app
+  resets the digital core itself, so the bootloader no longer uses the reset of the whole chip, which could hang the
+  Tab5. Later versions of sentinel-components do the same in code of their own; nothing is copied from them.

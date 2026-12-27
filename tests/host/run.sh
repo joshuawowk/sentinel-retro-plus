@@ -4,7 +4,7 @@
 # Copyright (C) 2026 Joshua Wowk
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-#   tests/host/run.sh [test ...]   tests: nes sms md m68k z80shim psg fm2612 (default: all seven)
+#   tests/host/run.sh [test ...]   tests: nes sms md m68k z80shim psg fm2612 leave (default: all eight)
 #
 # nes, sms, md and m68k are functions below that build their own binary, plain and again under
 # -fsanitize=address,undefined, and run both. Third-party code (components/nofrendo, smsplus apart
@@ -176,8 +176,17 @@ test_fm2612() {
     sh "$ROOT/tests/host/fm2612.test.sh"
 }
 
+test_leave() {
+    local flavour rc=0
+    for flavour in "" "-fsanitize=address,undefined"; do
+        "$CC" -std=gnu11 -O2 -g $STRICT $flavour -I"$ROOT/components/sapp_core" -I"$ROOT/components/sapp_core/include" \
+            "$ROOT/tests/host/test_sentinel_leave.c" -o "$BUILD/test_leave" && "$BUILD/test_leave" || rc=1
+    done
+    return $rc
+}
+
 TESTS=("$@")
-[ ${#TESTS[@]} -gt 0 ] || TESTS=(nes sms md m68k z80shim psg fm2612)
+[ ${#TESTS[@]} -gt 0 ] || TESTS=(nes sms md m68k z80shim psg fm2612 leave)
 status=0
 for t in "${TESTS[@]}"; do
     case "$t" in
@@ -188,6 +197,7 @@ for t in "${TESTS[@]}"; do
         md) mkdir -p "$BUILD/md-plain-data" "$BUILD/md-asan-data"; test_md || status=1 ;;
         m68k) test_m68k || status=1 ;;
         fm2612) test_fm2612 || status=1 ;;
+        leave) test_leave || status=1 ;;
         *) echo "unknown test: $t" >&2; status=2 ;;
     esac
 done

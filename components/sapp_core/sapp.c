@@ -14,6 +14,7 @@
 #include "sapp_console.h"
 #include "sapp_log.h"
 #include "sapp_settings.h"
+#include "sentinel_leave.h"
 
 static const char *TAG = "sapp";
 
@@ -132,7 +133,7 @@ void sapp_return_to_launcher(void)
         esp_partition_erase_range(otadata, 0, otadata->size);
     }
     vTaskDelay(pdMS_TO_TICKS(50));
-    esp_restart();
+    sentinel_leave();
 }
 
 /* Any esp_restart() not made through the functions above. A panic skips shutdown handlers;
