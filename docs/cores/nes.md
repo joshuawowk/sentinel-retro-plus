@@ -1,6 +1,6 @@
 # NES
 
-Emulator: nofrendo, retro-go's version (GNU Library GPL, version 2). Glue:
+Emulator: nofrendo, retro-go's version (GPL-3.0). Glue:
 `main/core_nes.c`. Where the code comes from and what was changed:
 [components/nofrendo/PROVENANCE.md](../../components/nofrendo/PROVENANCE.md).
 

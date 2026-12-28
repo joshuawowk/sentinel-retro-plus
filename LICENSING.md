@@ -1,7 +1,7 @@
 # Licensing
 
-The Retro Plus app, as built and distributed, is under the **GNU General Public License, version 3
-or later** ([LICENSE](LICENSE)). It is free: anyone may use, share and change it under those terms,
+The Retro Plus app, as built and distributed, is under the **GNU General Public License, version 3**
+([LICENSE](LICENSE)). It is free: anyone may use, share and change it under those terms,
 and whoever gives a copy of the app to others must offer them its source code too.
 
 ## The parts
@@ -9,7 +9,7 @@ and whoever gives a copy of the app to others must offer them its source code to
 | Part | Where | License |
 |---|---|---|
 | The player (menus, picture, sound, controls) and the core glue | `main/`, `components/plus_util/`, `tools/`, `tests/` | GPL-2.0-or-later (Copyright (C) 2026 Joshua Wowk) |
-| nofrendo (NES), retro-go's version | `components/nofrendo/` | GNU Library GPL, version 2 (LGPL-2.0), in its file headers (`COPYING.LIB`, `CREDITS`). `COPYING` is the GPL-2.0 text, as retro-go ships it; see `PROVENANCE.md` |
+| nofrendo (NES), retro-go's version | `components/nofrendo/` | GPL-3.0 (`COPYING`, `CREDITS`); received under LGPL-2.0 and changed to the GPL on 2026-12-28, see [below](#nofrendos-license-change) |
 | SMS Plus (Master System, Game Gear), retro-go's version | `components/smsplus/` | GPL-2.0-or-later (`COPYING`, `CREDITS`); see `PROVENANCE.md` for the parts replaced |
 | gwenesis (Genesis) by bzhxx, retro-go's snapshot | `components/gwenesis/` | GPL-3.0-or-later in its file headers; the `LICENSE` file with it is the AGPL-3.0, also compatible. See `PROVENANCE.md` for the parts replaced |
 | Musashi 4 (68000 CPU) by Karl Stenerud, with our glue | `components/musashi/` | MIT (`LICENSE`); the glue files GPL-2.0-or-later. See `PROVENANCE.md` |
@@ -20,11 +20,23 @@ and whoever gives a copy of the app to others must offer them its source code to
 | font8x8 by Daniel Hepper | `main/font8x8_basic.h` | Public domain |
 | ESP-IDF, esp_codec_dev and the other Espressif components the build fetches | not in this repository | Apache-2.0 |
 
-Every part is compatible with the GPL version 3. The whole app is distributed under GPL-3.0-or-later
-because ESP-IDF, which every ESP32 app is built with, is under Apache-2.0, which is compatible with
-version 3 of the GPL but not with version 2. For the same reason, code under GPL-2.0-only cannot go
-into the app. The project's own code stays GPL-2.0-or-later so that other projects under either
-version can reuse it.
+Every part is compatible with the GPL version 3. The whole app is distributed under version 3 of the
+GPL, without "or any later version", because the notices in nofrendo's files name version 3 only.
+Version 2 would not do: ESP-IDF, which every ESP32 app is built with, is under Apache-2.0, which is
+compatible with version 3 of the GPL but not with version 2. For the same reason, code under
+GPL-2.0-only cannot go into the app. Each file keeps the license its own notice gives: the project's
+own code stays GPL-2.0-or-later so that other projects under either version can reuse it.
+
+## nofrendo's license change
+
+- **Source:** nofrendo by Matthew Conte and others, in the version of
+  [retro-go](https://github.com/ducalex/retro-go), commit `4ced120`, taken on 2026-12-04.
+- **License as received:** GNU Library General Public License, version 2 (the files' own notices).
+- **Changed on 2026-12-28:** section 3 of that license lets the GNU General Public License be applied
+  to a given copy instead. This copy is now under the GPL, version 3, and its notices say so.
+- The original project, retro-go and other copies are not affected.
+
+Details: [components/nofrendo/PROVENANCE.md](components/nofrendo/PROVENANCE.md).
 
 ## Why some upstream files are not here
 

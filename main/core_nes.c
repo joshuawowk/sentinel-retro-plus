@@ -1,5 +1,5 @@
 /*
- * Retro Plus: NES core, on nofrendo (retro-go's version, LGPL-2.0; see components/nofrendo).
+ * Retro Plus: NES core, on nofrendo (retro-go's version, GPL-3.0; see components/nofrendo).
  *
  * Copyright (C) 2026 Joshua Wowk
  * SPDX-License-Identifier: GPL-2.0-or-later
