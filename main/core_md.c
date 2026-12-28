@@ -253,6 +253,7 @@ static bool md_open(const char *path, const char *save_path, char *err, size_t e
     snprintf(s_save, sizeof(s_save), "%s", save_path ? save_path : "");
     s_save_failed = false;
     if (s_save[0]) {
+        plus_save_recover(s_save);
         f = fopen(s_save, "rb");
         if (f) {
             uint8_t *p;
@@ -509,11 +510,7 @@ static bool md_flush(void)
     uint8_t *p;
     size_t n;
     sram_span(&p, &n);
-    FILE *f = fopen(s_save, "wb");
-    bool ok = f && fwrite(p, 1, n, f) == n;
-    if (f && fclose(f) != 0) {
-        ok = false;
-    }
+    bool ok = plus_save_write(s_save, p, n);
     s_save_failed = !ok;
     if (ok) {
         s_save_crc = crc;

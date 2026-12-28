@@ -32,3 +32,14 @@ int64_t plus_time_us(void);
 #ifdef __cplusplus
 }
 #endif
+
+/* Save files: the old one stays until the new one is completely written. The new content goes to
+ * "<path>.tmp"; plus_save_commit() then keeps the old file as "<path>.bak" and puts the new one in
+ * place, and plus_save_recover(), before loading, puts the .bak back if that was interrupted (a .tmp is
+ * left and the save is missing). */
+#include <stdbool.h>
+#include <stddef.h>
+#define PLUS_SAVE_PATH 264      /* room for a 256-byte path and ".tmp" */
+bool plus_save_write(const char *path, const void *data, size_t n);
+bool plus_save_commit(const char *path);
+void plus_save_recover(const char *path);
