@@ -27,10 +27,12 @@ extern "C" {
 /*
  * The last thing before a reset: stops the DMA of the SD host, the AHB DMA, both USB controllers and the Ethernet MAC,
  * waits until each is off the bus (up to 3 ms) and resets them. Interrupts are off and the other core is stalled
- * afterwards: lift the stall (esp_cpu_unstall) before a reset made with esp_rom_software_reset_system(). Registers
- * only, in IRAM. Returns the masters that did not come to rest, 0 for none.
+ * afterwards, and the RTC watchdog runs: reset at once, because the chip resets by itself about a second later. Lift the
+ * stall (esp_cpu_unstall) before a reset made with esp_rom_software_reset_system(). Registers only, in IRAM. Returns the
+ * masters that did not come to rest, 0 for none.
  */
 uint32_t sentinel_bus_quiet(void);
+void sentinel_bus_quiet_panic(void);        /* the same first of all in a panic handler: ten seconds instead of one */
 /* sentinel_bus_quiet(), then a reset of the digital core. */
 void sentinel_bus_core_reset(void) __attribute__((noreturn));
 /* One line about this start, when there is something to say. */

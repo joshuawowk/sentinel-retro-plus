@@ -195,8 +195,8 @@ void __wrap_esp_panic_handler(panic_info_t *info)
         sn_cl_append(&s_live, b, (uint32_t)o);
     }
     /* No DMA may run on into the restart, nor be cut off in the middle of a transfer (sentinel_bus.c). Then the USB
-     * controllers go off, and USB-C is the console again. ESP-IDF's handler sets the watchdogs anew. */
-    sentinel_bus_quiet();
+     * controllers go off, and USB-C is the console again. */
+    sentinel_bus_quiet_panic();
     sapp_usb_hw_reset();
     __real_esp_panic_handler(info);
 }
