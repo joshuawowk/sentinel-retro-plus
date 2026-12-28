@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "board.h"
+#include "sentinel_bus.h"
 #include "driver/gpio.h"
 #include "board_priv.h"
 
@@ -150,9 +151,7 @@ void board_restart(void)
     board_kbd_release();
     board_backlight(0);
     vTaskDelay(pdMS_TO_TICKS(30));
-    esp_rom_software_reset_system();
-    while (1) {
-    }
+    sentinel_bus_core_reset();      /* the DMA bus quiet first */
 }
 
 /* Pulse the LCD and touch resets together; both ICs need it after a warm restart. */
