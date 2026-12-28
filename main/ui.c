@@ -454,11 +454,11 @@ static void about_screen(void)
     draw_card(&s_c, MARGIN, LIST_Y, VIDEO_W - 2 * MARGIN, VIDEO_H - 16 - 16 - 16 - LIST_Y, 16, GFX565_CARD,
               GFX565_LINE);
     static const char *const lines[] = {
-        "Free software under the GNU General Public License, version 3",
-        "or later. You may share and change it under those terms.",
+        "Free software under the GNU General Public License version 3.",
+        "You may share and change it under those terms.",
         "Source code: github.com/joshuawowk/sentinel-retro-plus",
         "",
-        "NES: nofrendo, by Matthew Conte and others (LGPL 2.0),",
+        "NES: nofrendo, by Matthew Conte and others (GPL 3.0),",
         "  as changed for retro-go by Alex Duchesne.",
         "Master System, Game Gear: SMS Plus by Charles MacDonald,",
         "  SMS Plus GX changes by Eke-Eke (GPL 2 or later), retro-go.",

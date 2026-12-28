@@ -6,7 +6,7 @@ which holds a snapshot of https://github.com/bzhxx/gwenesis at commit `168e466` 
 
 gwenesis's own files say "GNU General Public License, version 3 or later" in their headers; the
 `LICENSE` file that comes with them is the GNU Affero General Public License, version 3. Both allow
-the combination with the rest of the app under GPL-3.0-or-later (section 13 of each license).
+the combination with the rest of the app under version 3 of the GPL (section 13 of each license).
 
 ## Kept
 
