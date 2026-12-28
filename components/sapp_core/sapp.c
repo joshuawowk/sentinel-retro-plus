@@ -15,6 +15,7 @@
 #include "sapp_log.h"
 #include "sapp_settings.h"
 #include "sentinel_leave.h"
+#include "sentinel_bus.h"
 
 static const char *TAG = "sapp";
 
@@ -176,6 +177,7 @@ esp_err_t sapp_init(const sapp_info_t *info)
         sapp_usb_c_to_console();
     }
     logring_init();
+    sentinel_bus_log();
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         /* Under a launcher this NVS is shared with the launcher and every app (Wi-Fi passwords,
