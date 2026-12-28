@@ -1,0 +1,3 @@
+#pragma once
+#define MMC_WRITE_BLOCK_SINGLE 24
+#define MMC_WRITE_BLOCK_MULTIPLE 25

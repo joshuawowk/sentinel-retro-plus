@@ -4,7 +4,7 @@
 # Copyright (C) 2026 Joshua Wowk
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-#   tests/host/run.sh [test ...]   tests: nes sms md m68k z80shim psg fm2612 leave bus (default: all nine)
+#   tests/host/run.sh [test ...]   tests: nes sms md m68k z80shim psg fm2612 leave bus sdwrite (default: all ten)
 #
 # nes, sms, md and m68k are functions below that build their own binary, plain and again under
 # -fsanitize=address,undefined, and run both. Third-party code (components/nofrendo, smsplus apart
@@ -185,6 +185,15 @@ test_bus() {
     return $rc
 }
 
+test_sdwrite() {
+    "$CC" -std=gnu11 -g $STRICT -fsanitize=address,undefined -I"$ROOT/tests/host/stub_sd" \
+        "$ROOT/tests/host/test_sdwrite.c" "$ROOT/main/sd_write_check.c" -o "$BUILD/test_sdwrite" &&
+        "$BUILD/test_sdwrite" || return 1
+    "$CC" -std=gnu11 -g $STRICT -fsanitize=address,undefined -I"$ROOT/components/plus_util" \
+        "$ROOT/tests/host/test_save.c" "$ROOT/components/plus_util/plus_util.c" -o "$BUILD/test_save" &&
+        mkdir -p "$BUILD/save-data" && rm -f "$BUILD/save-data/"* && "$BUILD/test_save" "$BUILD/save-data"
+}
+
 test_leave() {
     local flavour rc=0
     for flavour in "" "-fsanitize=address,undefined"; do
@@ -195,7 +204,7 @@ test_leave() {
 }
 
 TESTS=("$@")
-[ ${#TESTS[@]} -gt 0 ] || TESTS=(nes sms md m68k z80shim psg fm2612 leave bus)
+[ ${#TESTS[@]} -gt 0 ] || TESTS=(nes sms md m68k z80shim psg fm2612 leave bus sdwrite)
 status=0
 for t in "${TESTS[@]}"; do
     case "$t" in
@@ -208,6 +217,7 @@ for t in "${TESTS[@]}"; do
         fm2612) test_fm2612 || status=1 ;;
         leave) test_leave || status=1 ;;
         bus) test_bus || status=1 ;;
+        sdwrite) test_sdwrite || status=1 ;;
         *) echo "unknown test: $t" >&2; status=2 ;;
     esac
 done
