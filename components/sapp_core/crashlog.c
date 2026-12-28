@@ -33,6 +33,7 @@
 #include "sapp_console.h"
 #include "sapp_log.h"
 #include "sentinel_log.h"
+#include "sentinel_bus.h"
 
 static const char *TAG = "crashlog";
 
@@ -193,7 +194,9 @@ void __wrap_esp_panic_handler(panic_info_t *info)
         b[o++] = '\n';
         sn_cl_append(&s_live, b, (uint32_t)o);
     }
-    /* No USB DMA may run on into the restart (and USB-C should be the console again). */
+    /* No DMA may run on into the restart, nor be cut off in the middle of a transfer (sentinel_bus.c). Then the USB
+     * controllers go off, and USB-C is the console again. ESP-IDF's handler sets the watchdogs anew. */
+    sentinel_bus_quiet();
     sapp_usb_hw_reset();
     __real_esp_panic_handler(info);
 }

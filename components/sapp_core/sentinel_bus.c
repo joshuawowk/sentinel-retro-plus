@@ -14,8 +14,8 @@
  *   - Before a reset (sentinel_bus_quiet(), called by sentinel_leave.c for every way out, esp_restart() and a panic
  *     included): stop each of these DMA engines, wait until it is off the bus, then reset its block.
  *   - At the start, before anything uses the bus: copy 64 bytes. It takes microseconds. If the copy does not end, the
- *     reset before was not ours to prepare (a watchdog, an app without this): sleep for a millisecond, once. Unlike a
- *     reset of the whole chip, that keeps Sentinel's launch marker, so the same app starts again.
+ *     reset before was not ours to prepare (a watchdog, an app without this): sleep for a hundredth of a second, once.
+ *     Unlike a reset of the whole chip, that keeps Sentinel's launch marker, so the same app starts again.
  *
  * The same pair of files is in every Tab5 app that leaves in code of its own. It follows sentinel-components'
  * tab5_board/bus_quiet.[ch], function by function. Keep the copies alike. Needs the linker options
@@ -33,14 +33,18 @@
 #include "esp_system.h"
 #include "hal/ahb_dma_ll.h"
 #include "hal/gdma_types.h"
+#include "hal/misc.h"
+#include "hal/wdt_hal.h"
 #include "riscv/rv_utils.h"
 #include "soc/ahb_dma_reg.h"
 #include "soc/hp_sys_clkrst_struct.h"
 #include "soc/lp_clkrst_struct.h"
-#include "soc/lp_system_reg.h"
+#include "soc/lp_wdt_reg.h"
+#include "soc/pmu_struct.h"
 #include "soc/reset_reasons.h"
 #include "soc/sdmmc_reg.h"
 #include "soc/soc.h"
+#include "soc/timer_group_struct.h"
 #include "sentinel_bus.h"
 
 static const char *TAG = "bus";
@@ -48,6 +52,13 @@ static const char *TAG = "bus";
 /* An app that links a tab5_board with bus_quiet.c (sentinel-components after v0.33.0) has all of this there: then
  * these functions step back, so that the bus is tested once and only one of the two answers esp_reset_reason(). */
 uint32_t board_bus_quiet(void) __attribute__((weak));
+
+/* An app that logs errors only (Arduino's libraries) would have a warning compiled out. */
+#if CONFIG_LOG_MAXIMUM_LEVEL < 2
+#define BUS_HEALED_LOG ESP_LOGE
+#else
+#define BUS_HEALED_LOG ESP_LOGW
+#endif
 
 /* ------------------------------------------- before a reset
  * Registers only, in IRAM: the flash cache may be off. No function of the LL headers here: the compiler may leave a
@@ -128,25 +139,77 @@ static IRAM_ATTR void emac_reset(void)
 }
 
 static DRAM_ATTR const bus_master_t s_masters[] = {
-    {gdma_on, gdma_stop, gdma_idle, gdma_reset},
-    {sd_on, sd_stop, sd_idle, sd_reset},
     {usb_hs_on, usb_hs_stop, usb_hs_idle, usb_hs_reset},
     {usb_fs_on, usb_fs_stop, usb_fs_idle, usb_fs_reset},
+#define USB_MASTERS 2
+    {gdma_on, gdma_stop, gdma_idle, gdma_reset},
+    {sd_on, sd_stop, sd_idle, sd_reset},
     {emac_on, emac_stop, emac_idle, emac_reset},
 };
 
+#define RWDT_SECOND SOC_CLK_RC_SLOW_FREQ_APPROX     /* its clock is a little slower than that */
+
+/* The RTC watchdog: a core reset after a second, and after another one a reset of the whole chip. ESP-IDF's functions for it
+ * are in IRAM or ROM. */
+static IRAM_ATTR void rwdt_arm(bool in_sleep)
+{
+    wdt_hal_context_t w;
+    wdt_hal_init(&w, WDT_RWDT, 0, false);
+    wdt_hal_write_protect_disable(&w);
+    if (in_sleep) {
+        REG_CLR_BIT(LP_WDT_CONFIG0_REG, LP_WDT_WDT_PAUSE_IN_SLP);
+    }
+    wdt_hal_config_stage(&w, WDT_STAGE0, RWDT_SECOND, WDT_STAGE_ACTION_RESET_SYSTEM);
+    wdt_hal_config_stage(&w, WDT_STAGE1, RWDT_SECOND, WDT_STAGE_ACTION_RESET_RTC);
+    wdt_hal_enable(&w);
+    wdt_hal_write_protect_enable(&w);
+}
+
+static IRAM_ATTR void mwdt_off(wdt_inst_t inst, timg_dev_t *dev)
+{
+    wdt_hal_context_t w = {.inst = inst, .mwdt_dev = dev};
+    wdt_hal_write_protect_disable(&w);
+    wdt_hal_disable(&w);
+    wdt_hal_write_protect_enable(&w);
+}
+
+/*
+ * The other core may be about to start the next transfer, so it is stalled first. The stall is a register of the low-power
+ * domain: a reset of the digital core leaves it, and a stalled core 0 never starts again. So nothing but the RTC watchdog
+ * may end a hang from here on, as in ESP-IDF's own restart and panic: the timer groups' watchdogs, which reset
+ * the digital core only, are off. The RTC watchdog's first stage is such a reset too; its second, a second later, resets the
+ * low-power domain with the stall in it, and the launch marker, so that start is the launcher's.
+ *
+ * It goes on through the reset that follows and guards the ROM and the first steps of the bootloader, which take
+ * a few hundredths of a second: every ESP-IDF bootloader, Sentinel's of any level too, turns it off in
+ * bootloader_init() and arms its own. Should the ROM hang, the first stage starts it again: that is a watchdog's reset, which
+ * Sentinel's bootloader counts as a crash of an app that restarted itself, and nothing at all on the way to the launcher.
+ */
 uint32_t IRAM_ATTR sentinel_bus_quiet(void)
 {
     if (board_bus_quiet) {
         return board_bus_quiet();
     }
-    static DRAM_ATTR bool s_busy;
-    if (s_busy) {
-        return 0;               /* a panic in here comes back on its way to its reset */
-    }
-    s_busy = true;
+    static DRAM_ATTR uint32_t s_owner;          /* the core that came first, + 1 */
+    uint32_t me = esp_cpu_get_core_id() + 1, first = 0;
     rv_utils_intr_global_disable();
-    esp_cpu_stall(!esp_cpu_get_core_id());      /* it may be about to start the next transfer */
+    if (!__atomic_compare_exchange_n(&s_owner, &first, me, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+        if (first == me) {
+            return 0;           /* done: a panic comes here twice, and one in this function comes back */
+        }
+        while (1) {             /* both cores restart: the other one does it, and stalls this one here */
+        }
+    }
+    rwdt_arm(false);
+    mwdt_off(WDT_MWDT0, &TIMERG0);
+    mwdt_off(WDT_MWDT1, &TIMERG1);
+    /* Not esp_cpu_stall(): ESP-IDF 5 waits in it for a status bit that never comes when the core was idle (WFI). */
+    if (me == 1) {
+        HAL_FORCE_MODIFY_U32_REG_FIELD(PMU.cpu_sw_stall, hpcore1_stall_code, 0x86);
+    } else {
+        HAL_FORCE_MODIFY_U32_REG_FIELD(PMU.cpu_sw_stall, hpcore0_stall_code, 0x86);
+    }
+    esp_rom_delay_us(2);
     return bus_quiet_run(s_masters, sizeof(s_masters) / sizeof(s_masters[0]));
 }
 
@@ -217,44 +280,41 @@ static bool copy_ends(void)
     return ok;
 }
 
-/* What esp_reset_reason() will say of this start. ESP-IDF works it out later, and then clears its hint (LP_STORE6). */
-static uint32_t reason_now(soc_reset_reason_t rom)
-{
-    uint32_t hint = REG_READ(LP_SYSTEM_REG_LP_STORE6_REG);
-    uint32_t lo = hint & 0x7FFF;
-    switch (rom) {
-    case RESET_REASON_CORE_SW:
-    case RESET_REASON_CPU0_SW:
-        return hint >> 31 && lo == (hint >> 16 & 0x7FFF) && lo ? lo : ESP_RST_SW;
-    case RESET_REASON_CORE_DEEP_SLEEP:
-        return ESP_RST_DEEPSLEEP;
-    case RESET_REASON_CPU_LOCKUP:
-        return ESP_RST_CPU_LOCKUP;
-    default:
-        return ESP_RST_WDT;
-    }
-}
+esp_reset_reason_t __real_esp_reset_reason(void);
+
+/*
+ * Long enough that the alarm cannot pass before the chip sleeps (ESP-IDF takes 0.7 ms off). Measured with 1 ms to 1 s: the
+ * timer wakes the chip every time and the launch marker is kept. Built with ESP-IDF 5.4.1 the app is back 0.36 s after that,
+ * with the reset reason of a deep sleep; with 6.1 after 1.01 s and with the main watchdog's, so the first start after
+ * the sleep seems to stall until a watchdog starts it again. Sentinel's bootloader counts that one as a crash.
+ */
+#define SLEEP_US 10000
 
 /* The first task to run, and none of lower priority runs on this core before it sleeps: the start after it is then this
  * app's first, crash record and all. ESP-IDF's deep sleep needs the scheduler, and the other core's too. */
 static void sleep_task(void *arg)
 {
     (void)arg;
+    bus_heal_why(&s_heal, __real_esp_reset_reason());
     esp_rom_delay_us(2000);
-    esp_sleep_enable_timer_wakeup(1000);
+    rwdt_arm(true);             /* ESP-IDF 5 sleeps without one: a sleep that does not end would leave the Tab5 dark */
+    esp_sleep_enable_timer_wakeup(SLEEP_US);
     esp_deep_sleep_start();
 }
 
-/* Before the constructors of drivers (ESP-Hosted starts the SD host in one), after one that resets the USB controllers. */
+/*
+ * Before the scheduler and so before any driver moves data. A USB controller that the session before left running is
+ * stopped first: ESP-IDF 5 calls constructors in link order, whatever their priority, so sapp_core's, which resets these
+ * controllers, may come before or after this one. The SD host and the AHB DMA are left alone but for the copy.
+ */
 __attribute__((constructor(102))) static void bus_test(void)
 {
     if (board_bus_quiet) {
         return;
     }
+    bus_quiet_run(s_masters, USB_MASTERS);
     soc_reset_reason_t rom = esp_rom_get_reset_reason(0);
-    /* A Tab5 comes back from a deep sleep with the main watchdog's reason, not with its own. */
-    bool after = rom == RESET_REASON_CORE_DEEP_SLEEP || rom == RESET_REASON_CORE_MWDT;
-    s_why = reason_now(rom);
+    bool after = rom != RESET_REASON_CHIP_POWER_ON && rom != RESET_REASON_CORE_SW && rom != RESET_REASON_CPU0_SW;
     s_start = bus_heal_step(&s_heal, copy_ends() || copy_ends(), after, &s_why);
     if (s_start == BUS_RESET) {
         ESP_EARLY_LOGW(TAG, "no DMA transfer to the SD host or USB ends: restarting the chip");
@@ -262,19 +322,18 @@ __attribute__((constructor(102))) static void bus_test(void)
     }
 }
 
-/* Our own reset is no news to the app or the launcher, which take a watchdog's for a crash: the reason of the start
+/* This sleep is no news to the app or the launcher, which take a watchdog's for a crash: the reason of the start
  * before it stands. */
-esp_reset_reason_t __real_esp_reset_reason(void);
 esp_reset_reason_t __wrap_esp_reset_reason(void) __attribute__((weak));
 esp_reset_reason_t __wrap_esp_reset_reason(void)
 {
-    return s_start == BUS_HEALED ? (esp_reset_reason_t)s_why : __real_esp_reset_reason();
+    return s_start == BUS_HEALED || s_start == BUS_STUCK ? (esp_reset_reason_t)s_why : __real_esp_reset_reason();
 }
 
 void sentinel_bus_log(void)
 {
     if (s_start == BUS_HEALED) {
-        ESP_LOGW(TAG, "the chip's DMA bus was dead at the start; a restart of the whole chip cleared it");
+        BUS_HEALED_LOG(TAG, "the chip's DMA bus was dead at the start; a restart of the whole chip cleared it");
     } else if (s_start == BUS_STUCK) {
         ESP_LOGE(TAG, "the chip's DMA bus is dead, and a restart did not clear it: no SD card, Wi-Fi or USB. Switch the power off and on");
     }

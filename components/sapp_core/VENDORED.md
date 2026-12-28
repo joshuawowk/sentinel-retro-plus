@@ -16,5 +16,6 @@ Changes here since the copy:
   Tab5. Later versions of sentinel-components do the same in code of their own; nothing is copied from them.
 - The DMA bus is quiet before every restart and tested at every start (`sentinel_bus.c`, `include/sentinel_bus.h`,
   new, MIT), after `tab5_board/bus_quiet.[ch]` of sentinel-components, which the same author wrote and which is copied
-  here under this directory's MIT license. `sentinel_leave.c` calls it, `sapp_init()` logs what it found, and
-  `board_restart()` in `../tab5_board` goes through it.
+  here under this directory's MIT license. `sentinel_leave.c` calls it, as does the panic handler
+  (`crashlog.c`) before it resets the USB controllers, `sapp_init()` logs what it found, and `board_restart()` in
+  `../tab5_board` goes through it.

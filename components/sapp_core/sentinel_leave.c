@@ -18,7 +18,9 @@
  * Whatever hangs after the marker is cleared, the next boot is the launcher. Registers only, in IRAM: the flash
  * cache may be off. sentinel_bus_quiet() stalls the other core, so that it starts no transfer; the stall is lifted
  * just before the core reset, because it is a register of the low-power domain, which outlives that reset, and the
- * ROM needs core 0. The restart that goes the old way, a panic's too, gets a quiet bus as well.
+ * ROM needs core 0. The restart that goes the old way, a panic's too, gets a quiet bus as well. Should the core
+ * reset not come, the RTC watchdog, which sentinel_bus_quiet() arms in place of the others, resets the digital
+ * core after a second and the whole chip after another one: the launcher starts.
  *
  * The same file is in every Tab5 app that leaves in code of its own; sentinel-components' sapp_core has the
  * step for the others. Keep the copies alike.

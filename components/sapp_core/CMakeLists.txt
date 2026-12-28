@@ -4,6 +4,10 @@ idf_component_register(SRCS "sapp.c" "console.c" "settings.c" "crashlog.c" "sn_l
                        PRIV_REQUIRES nvs_flash esp_partition spi_flash esp_driver_usb_serial_jtag esp_timer
                                      esp_app_format app_update heap esp_hw_support esp_rom riscv
                                      esp_mm hal soc)
+# sentinel_bus.c arms the RTC watchdog: its functions have their own component in ESP-IDF 6.
+if(IDF_VERSION_MAJOR GREATER_EQUAL 6)
+    idf_component_optional_requires(PRIVATE esp_hal_wdt)
+endif()
 
 # Record the panic reason and PC in the RTC crash block before ESP-IDF's handler resets.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
