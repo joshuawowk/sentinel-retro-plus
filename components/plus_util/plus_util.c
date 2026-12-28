@@ -4,6 +4,8 @@
  * Copyright (C) 2026 Joshua Wowk
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#include <stdio.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -110,4 +112,54 @@ int64_t plus_time_us(void)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
 #endif
+}
+
+static const char *save_name(char *out, const char *path, const char *ext)
+{
+    snprintf(out, PLUS_SAVE_PATH, "%s%s", path, ext);
+    return out;
+}
+
+bool plus_save_commit(const char *path)
+{
+    char tmp[PLUS_SAVE_PATH], bak[PLUS_SAVE_PATH];
+    save_name(tmp, path, ".tmp");
+    save_name(bak, path, ".bak");
+    struct stat st;
+    if (stat(path, &st) == 0) {
+        remove(bak);                /* FAT's rename does not replace a file */
+        if (rename(path, bak) != 0) {
+            return false;
+        }
+    }
+    if (rename(tmp, path) != 0) {
+        rename(bak, path);
+        return false;
+    }
+    return true;
+}
+
+bool plus_save_write(const char *path, const void *data, size_t n)
+{
+    char tmp[PLUS_SAVE_PATH];
+    FILE *f = fopen(save_name(tmp, path, ".tmp"), "wb");
+    bool ok = f && fwrite(data, 1, n, f) == n;
+    if (f && fclose(f) != 0) {
+        ok = false;
+    }
+    if (!ok) {
+        remove(tmp);
+        return false;
+    }
+    return plus_save_commit(path);
+}
+
+void plus_save_recover(const char *path)
+{
+    char tmp[PLUS_SAVE_PATH], bak[PLUS_SAVE_PATH];
+    struct stat st;
+    /* A .tmp left over says a save was interrupted; a save the user deleted has none. */
+    if (stat(path, &st) != 0 && stat(save_name(tmp, path, ".tmp"), &st) == 0) {
+        rename(save_name(bak, path, ".bak"), path);
+    }
 }

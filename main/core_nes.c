@@ -80,6 +80,7 @@ static bool nes_open(const char *path, const char *save_path, char *err, size_t 
     snprintf(s_save, sizeof(s_save), "%s", save_path ? save_path : "");
     s_save_failed = false;
     if (s_save[0] && s_nes->cart->battery && s_nes->cart->prg_ram_banks > 0) {
+        plus_save_recover(s_save);
         FILE *f = fopen(s_save, "rb");
         if (f) {
             fclose(f);
@@ -176,9 +177,11 @@ static bool nes_flush(void)
     if (crc == s_save_crc) {
         return !s_save_failed;
     }
-    rom_savesram(s_save);
-    /* rom_savesram() does not report errors: read the file back to check */
-    FILE *f = fopen(s_save, "rb");
+    char tmp[PLUS_SAVE_PATH];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", s_save);
+    rom_savesram(tmp);
+    /* rom_savesram() does not report errors: read the new file back before it replaces the old one */
+    FILE *f = fopen(tmp, "rb");
     bool ok = false;
     if (f) {
         size_t len = s_nes->cart->prg_ram_banks * ROM_PRG_BANK_SIZE;
@@ -188,6 +191,11 @@ static bool nes_flush(void)
             free(buf);
         }
         fclose(f);
+    }
+    if (ok) {
+        ok = plus_save_commit(s_save);
+    } else {
+        remove(tmp);
     }
     s_save_failed = !ok;
     if (ok) {

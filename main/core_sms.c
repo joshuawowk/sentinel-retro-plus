@@ -93,6 +93,7 @@ static bool csms_open(const char *path, const char *save_path, char *err, size_t
     snprintf(s_save, sizeof(s_save), "%s", save_path ? save_path : "");
     s_save_failed = false;
     if (s_save[0]) {
+        plus_save_recover(s_save);
         f = fopen(s_save, "rb");
         if (f) {
             size_t n = fread(cart.sram, 1, 0x8000, f);
@@ -206,11 +207,7 @@ static bool csms_flush(void)
     if (crc == s_save_crc) {
         return !s_save_failed;
     }
-    FILE *f = fopen(s_save, "wb");
-    bool ok = f && fwrite(cart.sram, 1, 0x8000, f) == 0x8000;
-    if (f && fclose(f) != 0) {
-        ok = false;
-    }
+    bool ok = plus_save_write(s_save, cart.sram, 0x8000);
     s_save_failed = !ok;
     if (ok) {
         s_save_crc = crc;
